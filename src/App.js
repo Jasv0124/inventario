@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
+import './App.css';
 
 import Login from './pages/Login';
 
@@ -16,7 +17,35 @@ const AgregarUsuario = lazy(() => import('./pages/AgregarUsuario'));
 
 const adminEmails = ['admin@example.com'];
 
+// Cambia este valor a false cuando el sitio vuelva a estar disponible.
+const SHOW_TEMPORARY_404 = true;
+
 function App() {
+  if (SHOW_TEMPORARY_404) return <Temporary404 />;
+
+  return <InventoryApp />;
+}
+
+function Temporary404() {
+  return (
+    <main className="temporary-404">
+      <section className="temporary-404__card" aria-labelledby="error-title">
+        <div className="temporary-404__code" aria-hidden="true">404</div>
+        <p className="temporary-404__eyebrow">Página no encontrada</p>
+        <h1 id="error-title">Este sitio no está disponible</h1>
+        <p className="temporary-404__message">
+          La página que buscas no existe o se encuentra temporalmente fuera de servicio.
+        </p>
+        <div className="temporary-404__status">
+          <span className="temporary-404__dot" />
+          Error 404
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function InventoryApp() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
