@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
-import { db } from '../firebase';
+import { collection, doc, getDocs, query, orderBy, updateDoc } from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { db, storage } from '../firebase';
 import { useNavigate } from 'react-router-dom';
 import { DEFAULT_SEDE, SEDES, getSedeLabel } from '../utils/sedes';
 import { 
   Package, Clock, X, Search, 
   ChevronRight, Calendar, User, 
   ClipboardList, Eye, ArrowLeft, ChevronDown,
-  LayoutGrid
+  LayoutGrid, Camera, LoaderCircle
 } from 'lucide-react';
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
@@ -63,6 +64,8 @@ function Historial() {
   const [selectedItem, setSelectedItem] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [imagePreview, setImagePreview] = useState(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(null);
+  const [photoError, setPhotoError] = useState('');
   const [loading, setLoading] = useState(true);
   
   // Paginación "Ver más"
@@ -98,6 +101,40 @@ function Historial() {
 
   const displayedData = filteredData.slice(0, visibleItems);
   const hasMore = visibleItems < filteredData.length;
+
+  const handlePhotoChange = async (event, field) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !selectedItem) return;
+
+    if (!file.type.startsWith('image/')) {
+      setPhotoError('Selecciona un archivo de imagen válido.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setPhotoError('La imagen no puede pesar más de 5 MB.');
+      return;
+    }
+
+    setUploadingPhoto(field);
+    setPhotoError('');
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const photoRef = ref(storage, `historial/${selectedItem.id}-${field}-${Date.now()}-${safeName}`);
+      const snapshot = await uploadBytes(photoRef, file);
+      const photoUrl = await getDownloadURL(snapshot.ref);
+      await updateDoc(doc(db, 'historial', selectedItem.id), { [field]: photoUrl });
+
+      const updatedItem = { ...selectedItem, [field]: photoUrl };
+      setSelectedItem(updatedItem);
+      setHistorial(items => items.map(item => item.id === updatedItem.id ? updatedItem : item));
+    } catch (error) {
+      console.error('Error actualizando la foto:', error);
+      setPhotoError('No se pudo cambiar la foto. Intenta nuevamente.');
+    } finally {
+      setUploadingPhoto(null);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#FDFDFD] pb-32 font-sans selection:bg-indigo-100 selection:text-indigo-900">
@@ -237,15 +274,32 @@ function Historial() {
             <div className="px-8 pb-8">
               {/* Fotos */}
               <div className="flex gap-3 overflow-x-auto pb-4 no-scrollbar">
-                {[selectedItem.evidenciaFoto, selectedItem.evidenciaDanio].filter(Boolean).map((img, idx) => (
-                  <div key={idx} className="relative shrink-0 group cursor-pointer" onClick={() => setImagePreview(img)}>
-                    <img src={img} className="w-48 h-32 object-cover rounded-2xl border border-slate-100 shadow-sm" alt="" />
-                    <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl flex items-center justify-center text-white">
-                      <Eye size={20} />
-                    </div>
+                {[
+                  { field: 'evidenciaFoto', img: selectedItem.evidenciaFoto, label: 'evidencia' },
+                  { field: 'evidenciaDanio', img: selectedItem.evidenciaDanio, label: 'daño' },
+                ].filter(photo => photo.img).map(photo => (
+                  <div key={photo.field} className="relative shrink-0 group">
+                    <button type="button" onClick={() => setImagePreview(photo.img)} className="block">
+                      <img src={photo.img} className="w-48 h-32 object-cover rounded-2xl border border-slate-100 shadow-sm" alt={`Foto de ${photo.label}`} />
+                      <span className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl flex items-center justify-center text-white pointer-events-none">
+                        <Eye size={20} />
+                      </span>
+                    </button>
+                    <label className={`absolute bottom-2 right-2 flex items-center gap-1.5 rounded-xl bg-white/95 px-3 py-2 text-[10px] font-black uppercase tracking-wide text-indigo-600 shadow-md ${uploadingPhoto ? 'cursor-not-allowed opacity-70' : 'cursor-pointer hover:bg-indigo-50'}`}>
+                      {uploadingPhoto === photo.field ? <LoaderCircle size={14} className="animate-spin" /> : <Camera size={14} />}
+                      {uploadingPhoto === photo.field ? 'Subiendo' : 'Cambiar foto'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        disabled={Boolean(uploadingPhoto)}
+                        onChange={(event) => handlePhotoChange(event, photo.field)}
+                      />
+                    </label>
                   </div>
                 ))}
               </div>
+              {photoError && <p role="alert" className="mt-1 text-xs font-bold text-red-500">{photoError}</p>}
 
               <div className="space-y-3 mt-4">
                 <InfoRow icon={<Package size={16}/>} label="Producto" value={selectedItem.productoNombre} />
