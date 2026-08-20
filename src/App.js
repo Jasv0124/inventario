@@ -17,8 +17,8 @@ const AgregarUsuario = lazy(() => import('./pages/AgregarUsuario'));
 
 const adminEmails = ['admin@example.com'];
 
-// Cambia este valor a false cuando el sitio vuelva a estar disponible.
-const SHOW_TEMPORARY_404 = true;
+// klk
+const SHOW_TEMPORARY_404 = false;
 
 function App() {
   if (SHOW_TEMPORARY_404) return <Temporary404 />;
