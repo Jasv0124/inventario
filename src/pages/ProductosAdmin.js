@@ -164,11 +164,12 @@ function ProductosAdmin() {
         const actualizado = {
           ...actual,
           cantidad: (Number.parseInt(actual.cantidad, 10) || 0) + totalAgregar + totalNuevasVariantes,
+          fechaActualizacion: new Date(),
           ...(variantes.length > 0 || variantesNuevasLimpias.length > 0 ? { tallas: nuevasTallas } : {})
         };
         transaction.update(productoRef, variantes.length > 0 || variantesNuevasLimpias.length > 0
-          ? { cantidad: actualizado.cantidad, tallas: nuevasTallas }
-          : { cantidad: actualizado.cantidad });
+          ? { cantidad: actualizado.cantidad, tallas: nuevasTallas, fechaActualizacion: actualizado.fechaActualizacion }
+          : { cantidad: actualizado.cantidad, fechaActualizacion: actualizado.fechaActualizacion });
         return { id: snapshot.id, ...actualizado, sede: actualizado.sede || DEFAULT_SEDE };
       });
 
@@ -464,6 +465,9 @@ function ProductCard({ producto, onEdit, onDelete }) {
         <div className="min-w-0">
           <h3 className="text-sm font-black text-slate-900 truncate">{producto.nombre}</h3>
           <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">{producto.cantidad || 0} unidades · {getSedeLabel(producto.sede)}</p>
+          <p className="mt-1 text-[10px] font-bold text-slate-400">
+            {producto.fechaActualizacion ? 'Editado' : 'Subido'}: {formatProductDate(producto.fechaActualizacion || producto.fechaCreacion)}
+          </p>
         </div>
         <div className="flex gap-1.5 shrink-0">
           <button
@@ -504,6 +508,19 @@ function ProductCard({ producto, onEdit, onDelete }) {
       </div>
     </article>
   );
+}
+
+function formatProductDate(value) {
+  if (!value) return 'Fecha no disponible';
+  const date = value?.toDate ? value.toDate() : new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Fecha no disponible';
+  return date.toLocaleString('es-CO', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
 }
 
 function StockInput({ label, value, onChange }) {

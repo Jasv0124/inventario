@@ -201,6 +201,7 @@ function ProductosAdmin() {
         cantidad: parseInt(formData.cantidad),
         imagen: imagenUrl,
         tallas: isSizeFilteredProduct({ nombre: formData.nombre }) ? formData.tallas : null,
+        fechaActualizacion: new Date(),
       };
 
       const productoRef = doc(db, 'productos', currentProducto.id);
