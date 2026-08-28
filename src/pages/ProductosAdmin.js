@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, getDocs, deleteDoc, doc, runTransaction } from 'firebase/firestore';
+import { collection, getDocs, deleteDoc, doc, orderBy, query, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
   Boxes,
+  Clock3,
   Loader2,
   Package,
   Plus,
@@ -24,6 +25,8 @@ function ProductosAdmin() {
   const [cantidadesAgregar, setCantidadesAgregar] = useState({});
   const [nuevasVariantes, setNuevasVariantes] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [historialExistencias, setHistorialExistencias] = useState([]);
+  const [loadingHistorial, setLoadingHistorial] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const [filtroSede, setFiltroSede] = useState('todas');
   const [error, setError] = useState(null);
@@ -94,6 +97,25 @@ function ProductosAdmin() {
     setNuevasVariantes([]);
     setProductoAEditar(producto);
     setError(null);
+    cargarHistorialExistencias(producto.id);
+  };
+
+  const cargarHistorialExistencias = async productoId => {
+    try {
+      setLoadingHistorial(true);
+      setHistorialExistencias([]);
+      const historialQuery = query(
+        collection(db, 'productos', productoId, 'historialExistencias'),
+        orderBy('fecha', 'desc')
+      );
+      const snapshot = await getDocs(historialQuery);
+      setHistorialExistencias(snapshot.docs.map(item => ({ id: item.id, ...item.data() })));
+    } catch (e) {
+      console.error(e);
+      setHistorialExistencias([]);
+    } finally {
+      setLoadingHistorial(false);
+    }
   };
 
   const guardarExistencias = async () => {
@@ -123,14 +145,24 @@ function ProductosAdmin() {
       setError('Una de las tallas nuevas ya existe o está repetida');
       return;
     }
-    if (totalAgregar + totalNuevasVariantes <= 0 || Object.values(cantidades).some(cantidad => cantidad < 0)) {
-      setError('Ingresa al menos una cantidad mayor que cero');
+    const hayAjustes = Object.values(cantidades).some(cantidad => cantidad !== 0);
+    const dejaStockNegativo = getVariantes(productoAEditar).some(variante => (
+      variante.cantidad + (cantidades[getVariantKey(variante.genero, variante.talla)] || 0) < 0
+    ));
+
+    if (!hayAjustes && totalNuevasVariantes === 0) {
+      setError('Ingresa una cantidad diferente de cero');
+      return;
+    }
+    if (dejaStockNegativo || (getVariantes(productoAEditar).length === 0 && productoAEditar.cantidad + totalAgregar < 0)) {
+      setError('El ajuste no puede dejar existencias negativas');
       return;
     }
 
     try {
       setIsSaving(true);
       const productoRef = doc(db, 'productos', productoAEditar.id);
+      const historialRef = doc(collection(productoRef, 'historialExistencias'));
       const productoActualizado = await runTransaction(db, async transaction => {
         const snapshot = await transaction.get(productoRef);
         if (!snapshot.exists()) throw new Error('El producto ya no existe');
@@ -150,6 +182,7 @@ function ProductosAdmin() {
           const cantidad = cantidades[getVariantKey(genero, talla)] || 0;
           if (!nuevasTallas[genero]) nuevasTallas[genero] = {};
           const cantidadActual = Number.parseInt(nuevasTallas[genero]?.[talla]?.cantidad, 10) || 0;
+          if (cantidadActual + cantidad < 0) throw new Error('El ajuste no puede dejar existencias negativas');
           nuevasTallas[genero][talla] = {
             ...(nuevasTallas[genero][talla] || {}),
             cantidad: cantidadActual + cantidad
@@ -161,15 +194,36 @@ function ProductosAdmin() {
           nuevasTallas[genero][talla] = { cantidad };
         });
 
+        const cantidadActualTotal = Number.parseInt(actual.cantidad, 10) || 0;
+        const cantidadActualizada = cantidadActualTotal + totalAgregar + totalNuevasVariantes;
+        if (cantidadActualizada < 0) throw new Error('El ajuste no puede dejar existencias negativas');
+
         const actualizado = {
           ...actual,
-          cantidad: (Number.parseInt(actual.cantidad, 10) || 0) + totalAgregar + totalNuevasVariantes,
+          cantidad: cantidadActualizada,
           fechaActualizacion: new Date(),
           ...(variantes.length > 0 || variantesNuevasLimpias.length > 0 ? { tallas: nuevasTallas } : {})
         };
         transaction.update(productoRef, variantes.length > 0 || variantesNuevasLimpias.length > 0
           ? { cantidad: actualizado.cantidad, tallas: nuevasTallas, fechaActualizacion: actualizado.fechaActualizacion }
           : { cantidad: actualizado.cantidad, fechaActualizacion: actualizado.fechaActualizacion });
+        transaction.set(historialRef, {
+          fecha: actualizado.fechaActualizacion,
+          ajusteTotal: totalAgregar + totalNuevasVariantes,
+          stockAnterior: cantidadActualTotal,
+          stockNuevo: cantidadActualizada,
+          detalles: [
+            ...variantes
+              .map(({ genero, talla }) => ({
+                genero,
+                talla,
+                cantidad: cantidades[getVariantKey(genero, talla)] || 0
+              }))
+              .filter(detalle => detalle.cantidad !== 0),
+            ...variantesNuevasLimpias.map(({ genero, talla, cantidad }) => ({ genero, talla, cantidad, nueva: true })),
+            ...(variantes.length === 0 ? [{ genero: 'General', talla: '', cantidad: totalAgregar }] : [])
+          ]
+        });
         return { id: snapshot.id, ...actualizado, sede: actualizado.sede || DEFAULT_SEDE };
       });
 
@@ -182,7 +236,7 @@ function ProductosAdmin() {
     } catch (e) {
       console.error(e);
       setError(
-        ['El producto ya no existe', 'Una de las tallas nuevas ya existe'].includes(e.message)
+        ['El producto ya no existe', 'Una de las tallas nuevas ya existe', 'El ajuste no puede dejar existencias negativas'].includes(e.message)
           ? e.message
           : 'Error al agregar existencias'
       );
@@ -312,9 +366,9 @@ function ProductosAdmin() {
             <div className="w-16 h-16 rounded-3xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-5">
               <Plus size={30} />
             </div>
-            <h2 className="text-xl font-black text-slate-900">Agregar existencias</h2>
+            <h2 className="text-xl font-black text-slate-900">Ajustar existencias</h2>
             <p className="text-sm font-semibold text-slate-500 mt-1 mb-6">
-              {productoAEditar.nombre} tiene {productoAEditar.cantidad || 0} unidades. Escribe únicamente las unidades nuevas.
+              {productoAEditar.nombre} tiene {productoAEditar.cantidad || 0} unidades. Usa valores positivos para sumar y negativos para restar.
             </p>
 
             <div className="space-y-3">
@@ -373,6 +427,41 @@ function ProductosAdmin() {
               </div>
             )}
 
+            <div className="mt-6 pt-5 border-t border-slate-100">
+              <div className="flex items-center gap-2 mb-3">
+                <Clock3 size={15} className="text-indigo-500" />
+                <p className="text-xs font-black text-slate-700">Historial de existencias</p>
+              </div>
+              {loadingHistorial ? (
+                <p className="text-xs font-bold text-slate-400">Cargando historial...</p>
+              ) : historialExistencias.length === 0 ? (
+                <p className="text-xs font-bold text-slate-400">Todavía no hay ajustes registrados.</p>
+              ) : (
+                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                  {historialExistencias.map(registro => (
+                    <div key={registro.id} className="rounded-2xl border border-slate-100 bg-slate-50 p-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-[11px] font-black text-slate-700">{formatProductDate(registro.fecha)}</p>
+                          <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+                            Stock: {registro.stockAnterior} → {registro.stockNuevo}
+                          </p>
+                        </div>
+                        <span className={`shrink-0 rounded-lg px-2 py-1 text-xs font-black ${registro.ajusteTotal >= 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600'}`}>
+                          {registro.ajusteTotal > 0 ? '+' : ''}{registro.ajusteTotal}
+                        </span>
+                      </div>
+                      {registro.detalles?.length > 0 && (
+                        <p className="mt-2 text-[10px] font-bold text-slate-500">
+                          {registro.detalles.map(detalle => `${detalle.genero}${detalle.talla ? ` ${detalle.talla}` : ''}: ${detalle.cantidad > 0 ? '+' : ''}${detalle.cantidad}`).join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-3 mt-7">
               <button
                 onClick={() => setProductoAEditar(null)}
@@ -387,7 +476,7 @@ function ProductosAdmin() {
                 className="py-3.5 rounded-2xl bg-indigo-600 text-white font-black text-xs uppercase tracking-widest hover:bg-indigo-700 transition-all disabled:opacity-70 flex items-center justify-center gap-2"
               >
                 {isSaving && <Loader2 className="animate-spin" size={16} />}
-                Agregar
+                Guardar
               </button>
             </div>
           </div>
@@ -473,7 +562,7 @@ function ProductCard({ producto, onEdit, onDelete }) {
           <button
             onClick={onEdit}
             className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center hover:bg-indigo-600 hover:text-white transition-all"
-            title="Agregar existencias"
+            title="Ajustar existencias"
           >
             <Plus size={16} />
           </button>
@@ -529,7 +618,6 @@ function StockInput({ label, value, onChange }) {
       <span className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">{label}</span>
       <input
         type="number"
-        min="0"
         step="1"
         inputMode="numeric"
         value={value}
