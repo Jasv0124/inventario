@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import './App.css';
+import { FullPageLoader } from './components/ui';
 
 import Login from './pages/Login';
 
@@ -58,7 +59,7 @@ function InventoryApp() {
     return () => unsubscribe();
   }, []);
 
-  if (loading) return <p className="p-4">Cargando...</p>;
+  if (loading) return <FullPageLoader />;
 
   const isAdmin = Boolean(user && adminEmails.includes(user.email));
 
@@ -97,11 +98,7 @@ function InventoryApp() {
 }
 
 function PageLoader() {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50">
-      <div className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-teal-600" aria-label="Cargando" />
-    </div>
-  );
+  return <FullPageLoader />;
 }
 
 function UserRedirect({ user }) {

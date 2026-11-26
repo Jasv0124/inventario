@@ -19,6 +19,14 @@ const EMAIL_SEDES_MAP = {
   'lauracant@gmail.com': ['galapa', 'arenosa'],
 };
 
+// Sedes cuyos operadores pueden subir productos nuevos desde su propia cuenta
+// (además de entregar), sin tener que entrar como administrador.
+const SEDES_CON_CARGA_DE_PRODUCTOS = ['cartagena'];
+
+export function canUploadProducts(sede) {
+  return SEDES_CON_CARGA_DE_PRODUCTOS.includes(sede);
+}
+
 export function normalizeEmail(email = '') {
   return email.trim().toLowerCase();
 }

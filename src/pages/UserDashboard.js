@@ -5,46 +5,16 @@ import { auth, db, storage } from '../firebase';
 import { getAuth, signOut } from 'firebase/auth';
 import { useNavigate } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
-import { 
-  Package, Search, Clock, LogOut, X, 
-  ChevronRight, Camera, AlertTriangle, 
-  CheckCircle2, Loader2, User, Hash, 
-  Ruler, LayoutDashboard
+import {
+  Package, Clock, LogOut, ChevronRight, Camera, AlertTriangle,
+  CheckCircle2, Loader2, User, Hash, Ruler, MapPin, PackageCheck, IdCard,
+  PackagePlus, CalendarClock
 } from 'lucide-react';
-import { DEFAULT_SEDE, SEDES, getAllowedSedesByEmail, getFallbackSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
+import { Alert, Avatar, Badge, Card, CardHeader, EmptyState, Field, IconInput, Logo, Modal, SearchInput, SegmentedControl, TabBar, Toast, stockTone } from '../components/ui';
+import NuevoProductoForm from '../components/NuevoProductoForm';
+import { DEFAULT_SEDE, SEDES, canUploadProducts, getAllowedSedesByEmail, getCleanDisplayName, getFallbackSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
 
 const Historial = lazy(() => import('./historialuser'));
-
-// ─── COMPONENTES DE APOYO ─────────────────────────────────────────────────────
-
-const Badge = ({ children, variant = "default" }) => {
-  const styles = {
-    default: "bg-slate-100 text-slate-600",
-    success: "bg-emerald-50 text-emerald-600 border border-emerald-100/50",
-    warning: "bg-amber-50 text-amber-600 border border-amber-100/50",
-    danger: "bg-red-50 text-red-600 border border-red-100/50",
-    indigo: "bg-indigo-50 text-indigo-600 border border-indigo-100/50",
-  };
-  return (
-    <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-lg ${styles[variant]}`}>
-      {children}
-    </span>
-  );
-};
-
-const InputField = ({ label, error, icon: Icon, ...props }) => (
-  <div className="space-y-1.5 w-full">
-    {label && <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">{label}</label>}
-    <div className="relative">
-      {Icon && <Icon className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={18} />}
-      <input 
-        {...props}
-        className={`w-full bg-slate-50 border-none rounded-2xl py-4 ${Icon ? 'pl-12' : 'px-4'} pr-4 text-sm font-semibold placeholder:text-slate-300 focus:ring-2 transition-all ${error ? 'ring-2 ring-red-100' : 'focus:ring-indigo-500/10'}`}
-      />
-    </div>
-    {error && <p className="text-[10px] font-bold text-red-500 ml-1 flex items-center gap-1"><AlertTriangle size={10}/> {error}</p>}
-  </div>
-);
 
 // ─── COMPONENTE PRINCIPAL ─────────────────────────────────────────────────────
 
@@ -59,16 +29,15 @@ function UserDashboard() {
   const [genero, setGenero] = useState('');
   const [talla, setTalla] = useState('');
   const [evidenciaFoto, setEvidenciaFoto] = useState(null);
-  const [evidenciaDanio, setEvidenciaDanio] = useState(null);
-  const isBlockedForAllProducts = false;
-  const [showEvidenciaDanio, setShowEvidenciaDanio] = useState(false);
-  const [mostrarHistorial, setMostrarHistorial] = useState(false);
+  const [vista, setVista] = useState('productos'); // 'productos' | 'subir' | 'historial'
+  const [ultimaEntrega, setUltimaEntrega] = useState({ status: 'idle' });
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [formErrors, setFormErrors] = useState({});
   const [userSede, setUserSede] = useState('');
   const [allowedSedes, setAllowedSedes] = useState([]);
+  const [successMsg, setSuccessMsg] = useState('');
   const navigate = useNavigate();
 
   // ─── LÓGICA ORIGINAL (MANTENIDA) ────────────────────────────────────────────
@@ -143,35 +112,43 @@ function UserDashboard() {
 
   const isSizeFilteredProduct = useCallback((producto) => Boolean(producto?.requiresSizeSelection), []);
 
-  const checkUserBlocked = async (cedulaVal, productoId, productoNombre) => {
-    try {
-      if (!cedulaVal || !productoId || !productoNombre || !userSede) return false;
-      const normalizedName = productoNombre.toLowerCase().trim();
-      let period = 6;
-      if (normalizedName.includes('bota')) period = 6;
-      else if (normalizedName.includes('pantalon')) period = 4;
-      else if (normalizedName.includes('gafa') || normalizedName.includes('guante')) period = 1;
-      else if (normalizedName.includes('casco')) period = 12;
-
-      const date = new Date();
-      date.setMonth(date.getMonth() - period);
-
-      const q = query(
-        collection(db, 'historial'),
-        where('cedula', '==', cedulaVal.trim()),
-        where('productoId', '==', productoId)
-      );
-      const snap = await getDocs(q);
-      return snap.docs.some(item => {
-        const data = item.data();
-        const fecha = data.fecha?.toDate ? data.fecha.toDate() : new Date(data.fecha);
-        return (data.sede || DEFAULT_SEDE) === userSede && fecha >= date;
-      });
-    } catch (e) { 
-      console.error(e);
-      return false; 
+  // Al escribir una cédula válida, busca la última vez que esa persona recibió
+  // este producto, para mostrarlo antes de confirmar la entrega (no bloquea).
+  const productoSeleccionadoId = productoSeleccionado?.id;
+  useEffect(() => {
+    const cedulaVal = cedula.trim();
+    if (!modalEntregarOpen || !productoSeleccionadoId || !/^\d{8,}$/.test(cedulaVal)) {
+      setUltimaEntrega({ status: 'idle' });
+      return undefined;
     }
-  };
+
+    let cancelled = false;
+    setUltimaEntrega({ status: 'loading' });
+    const timer = setTimeout(async () => {
+      try {
+        const snap = await getDocs(query(
+          collection(db, 'historial'),
+          where('cedula', '==', cedulaVal),
+          where('productoId', '==', productoSeleccionadoId)
+        ));
+        if (cancelled) return;
+        const entregas = snap.docs
+          .map(item => item.data())
+          .sort((a, b) => (toDateValue(b.fecha)?.getTime() || 0) - (toDateValue(a.fecha)?.getTime() || 0));
+        setUltimaEntrega(entregas.length > 0
+          ? { status: 'found', data: entregas[0], total: entregas.length }
+          : { status: 'none' });
+      } catch (e) {
+        console.error(e);
+        if (!cancelled) setUltimaEntrega({ status: 'error' });
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [cedula, modalEntregarOpen, productoSeleccionadoId]);
 
   const validateForm = () => {
     const errors = {};
@@ -188,9 +165,6 @@ function UserDashboard() {
       if (!genero) errors.genero = 'Selecciona género';
       if (!talla) errors.talla = 'Selecciona talla';
     }
-    if ((showEvidenciaDanio || isBlockedForAllProducts) && !evidenciaDanio) {
-      errors.evidenciaDanio = 'Sube evidencia de daño';
-    }
     setFormErrors(errors);
     return Object.keys(errors).length === 0;
   };
@@ -202,25 +176,10 @@ function UserDashboard() {
     try {
       setIsSubmitting(true);
       const cantidad = Number(cantidadEntregar);
-      const isBlocked = await checkUserBlocked(cedula, productoSeleccionado.id, productoSeleccionado.nombre);
-      
-      if (isBlocked && !evidenciaDanio) {
-        alert('Esta persona ya recibió este producto recientemente. Se requiere evidencia de daño.');
-        setShowEvidenciaDanio(true);
-        setIsSubmitting(false);
-        return;
-      }
 
       const fotoRef = ref(storage, `historial/${uuidv4()}-${evidenciaFoto.name}`);
       const snapFoto = await uploadBytes(fotoRef, evidenciaFoto);
       const fotoURL = await getDownloadURL(snapFoto.ref);
-
-      let danioURL = null;
-      if (evidenciaDanio) {
-        const danioRef = ref(storage, `danios/${uuidv4()}-${evidenciaDanio.name}`);
-        const snapDanio = await uploadBytes(danioRef, evidenciaDanio);
-        danioURL = await getDownloadURL(snapDanio.ref);
-      }
 
       const updateData = { cantidad: productoSeleccionado.cantidad - cantidad };
       if (isSizeFilteredProduct(productoSeleccionado)) {
@@ -241,19 +200,17 @@ function UserDashboard() {
         entregadoPor: auth.currentUser?.email || 'operador',
         fecha: new Date(),
         evidenciaFoto: fotoURL,
-        evidenciaDanio: danioURL,
+        evidenciaDanio: null,
         sede: userSede,
       });
 
-      alert('Entrega registrada con éxito');
+      setSuccessMsg('Entrega registrada con éxito');
       setModalEntregarOpen(false);
       // Reset form
       setEntregadoA('');
       setCedula('');
       setCantidadEntregar(1);
       setEvidenciaFoto(null);
-      setEvidenciaDanio(null);
-      setShowEvidenciaDanio(false);
     } catch (e) {
       console.error(e);
       setError('Error al registrar entrega');
@@ -297,285 +254,466 @@ function UserDashboard() {
 
   // ─── RENDERIZADO ────────────────────────────────────────────────────────────
 
+  const currentUser = auth.currentUser;
+  const nombreUsuario = getCleanDisplayName(currentUser?.displayName || '') || (currentUser?.email || '').split('@')[0];
+  const totalUnidades = productos.reduce((sum, p) => sum + (p.cantidad || 0), 0);
+  const agotados = productos.filter(p => p.cantidad <= 0).length;
+  const puedeSubir = canUploadProducts(userSede);
+  const vistaActual = vista === 'subir' && !puedeSubir ? 'productos' : vista;
+  const vistas = [
+    { value: 'productos', label: 'Entregar', icon: Package },
+    ...(puedeSubir ? [{ value: 'subir', label: 'Subir', icon: PackagePlus }] : []),
+    { value: 'historial', label: 'Historial', icon: Clock },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#FDFDFD] pb-32 font-sans selection:bg-indigo-100">
-      
-      {/* ── NAVBAR PREMIUM ── */}
-      <nav className="sticky top-0 z-40 bg-white/80 backdrop-blur-md border-b border-slate-100 px-6 py-4">
-        <div className="max-w-2xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-600 flex items-center justify-center text-white shadow-lg shadow-indigo-100">
-              <LayoutDashboard size={20} />
-            </div>
-            <h1 className="text-lg font-black text-slate-900 tracking-tight">RG<span className="text-indigo-600">Track</span></h1>
-          </div>
-          <div className="flex items-center gap-2">
-            <button 
-              onClick={() => setMostrarHistorial(!mostrarHistorial)}
-              className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-all ${mostrarHistorial ? 'bg-indigo-600 text-white' : 'bg-slate-50 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600'}`}
-            >
-              <Clock size={20} />
-            </button>
-            <button onClick={handleLogout} className="w-10 h-10 rounded-2xl bg-red-50 text-red-500 flex items-center justify-center hover:bg-red-100 transition-all">
-              <LogOut size={18} />
+    <div className="min-h-screen bg-slate-50 pb-28 md:pb-12">
+
+      {/* ── NAVBAR ── */}
+      <header className="sticky top-0 z-40 border-b border-slate-200/70 bg-white/85 backdrop-blur-lg">
+        <div className="mx-auto flex h-16 max-w-3xl items-center gap-3 px-4 sm:px-6">
+          <Logo />
+          <div className="ml-auto flex items-center gap-2">
+            {userSede && (
+              <span className="hidden items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 sm:inline-flex">
+                <MapPin size={13} /> {getSedeLabel(userSede)}
+              </span>
+            )}
+            <button onClick={handleLogout} className="btn-ghost px-3" title="Cerrar sesión">
+              <LogOut size={16} />
+              <span className="hidden sm:inline">Salir</span>
             </button>
           </div>
         </div>
-      </nav>
+      </header>
 
-      <main className="max-w-2xl mx-auto px-6 pt-8">
+      <main className="mx-auto max-w-3xl px-4 pt-6 sm:px-6 sm:pt-8">
+        {/* ── SALUDO ── */}
+        <div className="mb-6 flex items-center gap-3">
+          <Avatar name={nombreUsuario || 'U'} size="lg" />
+          <div className="min-w-0">
+            <p className="text-sm text-slate-500">Hola,</p>
+            <h1 className="truncate text-xl font-bold capitalize tracking-tight text-slate-900">{nombreUsuario || 'Operador'}</h1>
+          </div>
+        </div>
+
         {allowedSedes.length > 1 && (
-          <div className="mb-6 rounded-3xl border border-indigo-100 bg-indigo-50 p-4">
-            <label htmlFor="sede-operacion" className="mb-2 block text-[11px] font-black uppercase tracking-widest text-indigo-500">
-              Sede que vas a administrar
-            </label>
-            <select
-              id="sede-operacion"
+          <div className="mb-5">
+            <p className="field-label">Sede que vas a administrar</p>
+            <SegmentedControl
               value={userSede}
-              onChange={(event) => {
+              onChange={(value) => {
                 setModalEntregarOpen(false);
-                setMostrarHistorial(false);
+                setVista('productos');
                 setSearchTerm('');
-                setUserSede(event.target.value);
+                setUserSede(value);
               }}
-              className="w-full rounded-2xl border-none bg-white px-4 py-3 text-sm font-black text-slate-800 shadow-sm focus:ring-2 focus:ring-indigo-200"
-            >
-              {SEDES
+              options={SEDES
                 .filter(sede => allowedSedes.includes(sede.value))
-                .map(sede => (
-                  <option key={sede.value} value={sede.value}>{sede.label}</option>
-                ))}
-            </select>
+                .map(sede => ({ value: sede.value, label: sede.label }))}
+            />
           </div>
         )}
 
-        {mostrarHistorial ? (
-          <Suspense fallback={<div className="h-32 bg-slate-50 rounded-[24px] animate-pulse" />}>
+        <SegmentedControl
+          className="mb-6 hidden md:inline-flex"
+          value={vistaActual}
+          onChange={setVista}
+          options={vistas.map(({ value, label, icon }) => ({ value, label, icon }))}
+        />
+
+        {vistaActual === 'historial' ? (
+          <Suspense fallback={<div className="skeleton h-40" />}>
             <Historial sede={userSede} />
           </Suspense>
-        ) : (
-          <>
+        ) : vistaActual === 'subir' ? (
+          <div className="animate-fade-in-up">
             {error && (
-              <div className="mb-6 flex items-center justify-between gap-3 bg-red-50 border border-red-100 text-red-600 rounded-2xl px-4 py-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <AlertTriangle size={18} className="shrink-0" />
-                  <p className="text-sm font-bold truncate">{error}</p>
-                </div>
-                <button onClick={() => setError(null)} className="w-8 h-8 rounded-xl bg-white/70 flex items-center justify-center hover:bg-white transition-all">
-                  <X size={16} />
-                </button>
-              </div>
+              <Alert tone="danger" onClose={() => setError(null)} className="mb-5">{error}</Alert>
+            )}
+            <Card>
+              <CardHeader
+                icon={PackagePlus}
+                tone="brand"
+                title="Subir producto"
+                subtitle={`Ingreso de inventario · ${getSedeLabel(userSede)}`}
+              />
+              <NuevoProductoForm
+                sedeFija={userSede}
+                onCreated={(producto) => setSuccessMsg(`"${producto.nombre}" se agregó al inventario`)}
+                onError={setError}
+              />
+            </Card>
+          </div>
+        ) : (
+          <div className="animate-fade-in-up">
+            {error && (
+              <Alert tone="danger" onClose={() => setError(null)} className="mb-5">{error}</Alert>
             )}
 
-            {/* Buscador */}
-            <div className="relative mb-8">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={18} />
-              <input 
-                type="text"
-                placeholder="Buscar producto por nombre..."
-                className="w-full bg-slate-50 border-none rounded-2xl py-4 pl-12 pr-4 text-sm font-semibold placeholder:text-slate-300 focus:ring-2 focus:ring-indigo-500/10 transition-all"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
+            {/* Resumen */}
+            <div className="mb-5 grid grid-cols-3 gap-3">
+              <MiniStat label="Productos" value={isLoading ? '—' : productos.length} />
+              <MiniStat label="Unidades" value={isLoading ? '—' : totalUnidades.toLocaleString('es-CO')} />
+              <MiniStat label="Agotados" value={isLoading ? '—' : agotados} tone={agotados > 0 ? 'text-rose-600' : 'text-slate-900'} />
             </div>
 
+            {/* Buscador */}
+            <SearchInput
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Buscar producto por nombre..."
+              className="mb-4"
+            />
+
             {/* Listado de Productos */}
-            <div className="space-y-4">
+            <Card className="overflow-hidden">
               {isLoading ? (
-                [1,2,3].map(i => <div key={i} className="h-24 bg-slate-50 rounded-[24px] animate-pulse" />)
-              ) : filteredProductos.length === 0 ? (
-                <div className="text-center py-20">
-                  <Package size={48} className="mx-auto text-slate-100 mb-4" />
-                  <p className="text-slate-400 text-sm font-bold uppercase tracking-widest">No hay productos en {getSedeLabel(userSede)}</p>
+                <div className="divide-y divide-slate-100">
+                  {[1, 2, 3, 4].map(i => (
+                    <div key={i} className="flex items-center gap-4 p-4">
+                      <div className="skeleton h-14 w-14" />
+                      <div className="flex-1 space-y-2">
+                        <div className="skeleton h-3.5 w-1/2" />
+                        <div className="skeleton h-5 w-24" />
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ) : filteredProductos.map((p) => (
-                <ProductRow
-                  key={p.id}
-                  producto={p}
-                  onOpen={openEntregaModal}
+              ) : filteredProductos.length === 0 ? (
+                <EmptyState
+                  icon={Package}
+                  title={searchTerm ? 'Sin resultados' : `No hay productos en ${getSedeLabel(userSede)}`}
+                  description={searchTerm ? 'Prueba con otro nombre.' : puedeSubir ? 'Sube tu primer producto desde la pestaña "Subir".' : 'Cuando el administrador agregue inventario aparecerá aquí.'}
+                  action={!searchTerm && puedeSubir ? (
+                    <button type="button" onClick={() => setVista('subir')} className="btn-primary">
+                      <PackagePlus size={16} /> Subir producto
+                    </button>
+                  ) : null}
                 />
-              ))}
-            </div>
-          </>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {filteredProductos.map((p) => (
+                    <ProductRow
+                      key={p.id}
+                      producto={p}
+                      onOpen={openEntregaModal}
+                    />
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
         )}
       </main>
 
+      <TabBar
+        className="md:hidden"
+        items={vistas.map(({ value, label, icon }) => ({
+          label,
+          icon,
+          active: vistaActual === value,
+          onClick: () => setVista(value),
+        }))}
+      />
+
       {/* ── MODAL DE ENTREGA ── */}
       {modalEntregarOpen && productoSeleccionado && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4">
-          <div className="absolute inset-0 bg-slate-900/10 backdrop-blur-[2px]" onClick={() => setModalEntregarOpen(false)} />
-          
-          <div className="relative w-full max-w-md bg-white rounded-[32px] shadow-2xl animate-in slide-in-from-bottom-full duration-500 overflow-hidden">
-            <div className="px-8 pt-8 pb-6 border-b border-slate-50 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600">
-                  <CheckCircle2 size={20} />
-                </div>
-                <div>
-                  <h2 className="text-base font-black text-slate-900">Entregar Producto</h2>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase truncate max-w-[180px]">{productoSeleccionado.nombre}</p>
-                </div>
-              </div>
-              <button onClick={() => setModalEntregarOpen(false)} className="w-10 h-10 rounded-2xl bg-slate-50 flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 transition-all">
-                <X size={20} />
+        <Modal
+          onClose={() => setModalEntregarOpen(false)}
+          closeDisabled={isSubmitting}
+          icon={PackageCheck}
+          tone="brand"
+          title="Entregar producto"
+          subtitle={productoSeleccionado.nombre}
+          footer={(
+            <>
+              <button type="button" onClick={() => setModalEntregarOpen(false)} disabled={isSubmitting} className="btn-secondary flex-1 sm:flex-none">
+                Cancelar
               </button>
+              <button type="submit" form="form-entrega" disabled={isSubmitting} className="btn-primary flex-[2] sm:flex-none">
+                {isSubmitting ? <Loader2 className="animate-spin" size={18} /> : <CheckCircle2 size={18} />}
+                Confirmar entrega
+              </button>
+            </>
+          )}
+        >
+          <form id="form-entrega" onSubmit={entregarProducto} className="space-y-4">
+            <div className="flex items-center justify-between gap-4 rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-inset ring-slate-200/70">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Disponible</p>
+                <p className="tabular text-2xl font-bold text-slate-900">{stockDisponible}</p>
+              </div>
+              <Badge tone={stockTone(stockDisponible)}>
+                {genero && talla ? <span className="capitalize">{genero} {talla}</span> : 'Total'}
+              </Badge>
             </div>
 
-            <form onSubmit={entregarProducto} className="px-8 py-6 space-y-5 max-h-[70vh] overflow-y-auto">
-              <div className="flex items-center justify-between gap-4 rounded-2xl bg-indigo-50 border border-indigo-100 px-4 py-3">
-                <div>
-                  <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">Disponible</p>
-                  <p className="text-2xl font-black text-indigo-700">{stockDisponible}</p>
-                </div>
-                <Badge variant={stockDisponible > 5 ? "success" : "warning"}>
-                  {genero && talla ? `${genero} ${talla}` : 'Total'}
-                </Badge>
-              </div>
-
-              <InputField
-                label="Cantidad a entregar"
-                placeholder="Ej. 1"
-                icon={Hash}
+            <Field label="Cédula" error={formErrors.cedula}>
+              <IconInput
+                icon={IdCard}
+                placeholder="Número de identificación"
                 type="number"
-                min="1"
-                max={stockDisponible}
-                step="1"
                 inputMode="numeric"
-                value={cantidadEntregar}
-                onChange={e => setCantidadEntregar(e.target.value)}
-                error={formErrors.cantidadEntregar}
-              />
-
-              <InputField 
-                label="Entregado a" 
-                placeholder="Nombre completo" 
-                icon={User} 
-                value={entregadoA} 
-                onChange={e => setEntregadoA(e.target.value)}
-                error={formErrors.entregadoA}
-              />
-
-              <InputField 
-                label="Cédula" 
-                placeholder="Número de identificación" 
-                icon={Hash} 
-                type="number"
-                value={cedula} 
+                value={cedula}
                 onChange={e => setCedula(e.target.value)}
                 error={formErrors.cedula}
               />
+            </Field>
 
-              {isSizeFilteredProduct(productoSeleccionado) ? (
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">Género</label>
-                    <select 
-                      className="w-full bg-slate-50 border-none rounded-2xl py-4 px-4 text-sm font-semibold focus:ring-2 focus:ring-indigo-500/10 transition-all"
-                      value={genero}
-                      onChange={e => { setGenero(e.target.value); setTalla(''); }}
-                    >
-                      <option value="">Seleccionar</option>
-                      {availableGeneros.map(g => <option key={g} value={g}>{g.toUpperCase()}</option>)}
-                    </select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">Talla</label>
-                    <select 
-                      disabled={!genero}
-                      className="w-full bg-slate-50 border-none rounded-2xl py-4 px-4 text-sm font-semibold focus:ring-2 focus:ring-indigo-500/10 transition-all disabled:opacity-50"
-                      value={talla}
-                      onChange={e => setTalla(e.target.value)}
-                    >
-                      <option value="">Seleccionar</option>
-                      {availableTallas.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                  </div>
-                </div>
-              ) : (
-                <InputField label="Talla (Opcional)" placeholder="Ej. L, XL, 40" icon={Ruler} value={talla} onChange={e => setTalla(e.target.value)} />
-              )}
+            <UltimaEntregaInfo
+              estado={ultimaEntrega}
+              nombreActual={entregadoA}
+              onUsarNombre={setEntregadoA}
+            />
 
-              {/* Evidencias */}
-              <div className="grid grid-cols-2 gap-4">
-                <label className="cursor-pointer group">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    className="hidden"
-                    onChange={e => setEvidenciaFoto(e.target.files[0])}
-                  />
-                  <div className={`h-24 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center transition-all ${evidenciaFoto ? 'border-emerald-200 bg-emerald-50 text-emerald-600' : 'border-slate-100 bg-slate-50 text-slate-400 group-hover:border-indigo-200 group-hover:bg-indigo-50 group-hover:text-indigo-600'}`}>
-                    <Camera size={20} className="mb-1" />
-                    <span className="text-[10px] font-black uppercase">{evidenciaFoto ? 'Foto Lista' : 'Evidencia'}</span>
-                  </div>
-                </label>
+            <Field label="Entregado a" error={formErrors.entregadoA}>
+              <IconInput
+                icon={User}
+                placeholder="Nombre completo"
+                value={entregadoA}
+                onChange={e => setEntregadoA(e.target.value)}
+                error={formErrors.entregadoA}
+              />
+            </Field>
 
-                {(showEvidenciaDanio || isBlockedForAllProducts) && (
-                  <label className="cursor-pointer group animate-in zoom-in-95">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                      onChange={e => setEvidenciaDanio(e.target.files[0])}
-                    />
-                    <div className={`h-24 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center transition-all ${evidenciaDanio ? 'border-red-200 bg-red-50 text-red-600' : 'border-amber-100 bg-amber-50 text-amber-400 group-hover:border-red-200 group-hover:bg-red-50 group-hover:text-red-600'}`}>
-                      <AlertTriangle size={20} className="mb-1" />
-                      <span className="text-[10px] font-black uppercase">{evidenciaDanio ? 'Daño Listo' : 'Evid. Daño'}</span>
-                    </div>
-                  </label>
-                )}
+            {isSizeFilteredProduct(productoSeleccionado) ? (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Género" error={formErrors.genero}>
+                  <select
+                    className={`select-field capitalize ${formErrors.genero ? 'input-error' : ''}`}
+                    value={genero}
+                    onChange={e => { setGenero(e.target.value); setTalla(''); }}
+                  >
+                    <option value="">Seleccionar</option>
+                    {availableGeneros.map(g => <option key={g} value={g}>{g}</option>)}
+                  </select>
+                </Field>
+                <Field label="Talla" error={formErrors.talla}>
+                  <select
+                    disabled={!genero}
+                    className={`select-field ${formErrors.talla ? 'input-error' : ''}`}
+                    value={talla}
+                    onChange={e => setTalla(e.target.value)}
+                  >
+                    <option value="">Seleccionar</option>
+                    {availableTallas.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </Field>
               </div>
+            ) : null}
 
-              <button 
-                disabled={isSubmitting}
-                className="w-full bg-slate-900 py-4 rounded-2xl text-white font-black text-xs uppercase tracking-widest shadow-xl shadow-slate-200 hover:bg-indigo-600 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
-              >
-                {isSubmitting ? <Loader2 className="animate-spin" size={18} /> : <CheckCircle2 size={18} />}
-                Confirmar Entrega
-              </button>
-            </form>
-          </div>
-        </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Cantidad a entregar" error={formErrors.cantidadEntregar}>
+                <IconInput
+                  icon={Hash}
+                  placeholder="Ej. 1"
+                  type="number"
+                  min="1"
+                  max={stockDisponible}
+                  step="1"
+                  inputMode="numeric"
+                  value={cantidadEntregar}
+                  onChange={e => setCantidadEntregar(e.target.value)}
+                  error={formErrors.cantidadEntregar}
+                />
+              </Field>
+
+              {!isSizeFilteredProduct(productoSeleccionado) && (
+                <Field label="Talla (opcional)">
+                  <IconInput icon={Ruler} placeholder="Ej. L, XL, 40" value={talla} onChange={e => setTalla(e.target.value)} />
+                </Field>
+              )}
+            </div>
+
+            {/* Evidencia */}
+            <div>
+              <p className="field-label">Evidencia</p>
+              <EvidenceInput
+                file={evidenciaFoto}
+                onChange={setEvidenciaFoto}
+                icon={Camera}
+                label="Foto de entrega"
+                readyLabel="Foto lista"
+                error={formErrors.evidenciaFoto}
+              />
+              {formErrors.evidenciaFoto && (
+                <p className="field-error"><AlertTriangle size={12} /> {formErrors.evidenciaFoto}</p>
+              )}
+            </div>
+          </form>
+        </Modal>
       )}
 
+      <Toast message={successMsg} onClose={() => setSuccessMsg('')} />
     </div>
   );
 }
 
 export default UserDashboard;
 
+function MiniStat({ label, value, tone = 'text-slate-900' }) {
+  return (
+    <div className="rounded-2xl border border-slate-200/80 bg-white px-3 py-3 shadow-card sm:px-4">
+      <p className="truncate text-xs font-medium text-slate-500">{label}</p>
+      <p className={`tabular mt-0.5 text-xl font-bold tracking-tight ${tone}`}>{value}</p>
+    </div>
+  );
+}
+
+function UltimaEntregaInfo({ estado, nombreActual, onUsarNombre }) {
+  if (estado.status === 'idle') return null;
+
+  if (estado.status === 'loading') {
+    return (
+      <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500 ring-1 ring-inset ring-slate-200/70">
+        <Loader2 size={15} className="animate-spin" /> Buscando entregas anteriores...
+      </div>
+    );
+  }
+
+  if (estado.status === 'error') {
+    return (
+      <Alert tone="neutral">No se pudo consultar la última entrega de esta cédula.</Alert>
+    );
+  }
+
+  if (estado.status === 'none') {
+    return (
+      <Alert tone="success">Esta cédula no ha recibido este producto antes.</Alert>
+    );
+  }
+
+  const { data, total } = estado;
+  const fecha = toDateValue(data.fecha);
+  const detalle = [
+    data.cantidadEntregada != null ? `${data.cantidadEntregada} unid.` : null,
+    [data.genero, data.talla].filter(Boolean).join(' ') || null,
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-600/20 animate-fade-in">
+      <div className="flex items-start gap-3">
+        <CalendarClock size={18} className="mt-0.5 shrink-0 text-amber-600" />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">
+            Última entrega: {fecha ? formatFechaEntrega(fecha) : 'fecha no disponible'}
+          </p>
+          <p className="mt-0.5 text-amber-800/90">
+            {fecha && <span className="font-medium">{tiempoTranscurrido(fecha)}</span>}
+            {detalle && <>{fecha ? ' · ' : ''}{detalle}</>}
+            {total > 1 && <> · {total} entregas en total</>}
+          </p>
+          {data.entregadoA && (
+            <p className="mt-1 truncate text-amber-800/90">
+              Recibió: <span className="font-medium capitalize">{data.entregadoA}</span>
+              {!nombreActual.trim() && (
+                <button
+                  type="button"
+                  onClick={() => onUsarNombre(data.entregadoA)}
+                  className="ml-2 font-semibold text-amber-700 underline underline-offset-2 hover:text-amber-900"
+                >
+                  Usar este nombre
+                </button>
+              )}
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function toDateValue(fecha) {
+  if (!fecha) return null;
+  if (typeof fecha.toDate === 'function') return fecha.toDate();
+  if (fecha.seconds) return new Date(fecha.seconds * 1000);
+  const date = new Date(fecha);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function formatFechaEntrega(date) {
+  return date.toLocaleDateString('es-CO', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function tiempoTranscurrido(date) {
+  const dias = Math.floor((Date.now() - date.getTime()) / 86400000);
+  if (dias <= 0) return 'hoy';
+  if (dias === 1) return 'ayer';
+  if (dias < 30) return `hace ${dias} días`;
+  if (dias < 365) {
+    const meses = Math.max(1, Math.floor(dias / 30));
+    return meses === 1 ? 'hace 1 mes' : `hace ${meses} meses`;
+  }
+  const anios = Math.floor(dias / 365);
+  return anios === 1 ? 'hace 1 año' : `hace ${anios} años`;
+}
+
+function EvidenceInput({ file, onChange, icon: Icon, label, readyLabel, error, variant = 'default' }) {
+  const ready = Boolean(file);
+  const styles = ready
+    ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+    : error
+    ? 'border-rose-300 bg-rose-50/60 text-rose-600'
+    : variant === 'warning'
+    ? 'border-amber-300 bg-amber-50 text-amber-700 hover:border-amber-400'
+    : 'border-slate-300 bg-white text-slate-500 hover:border-brand-400 hover:bg-brand-50/40 hover:text-brand-700';
+
+  return (
+    <label className={`flex h-28 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed px-3 text-center transition ${styles}`}>
+      <input
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={e => onChange(e.target.files[0])}
+      />
+      {ready ? <CheckCircle2 size={22} /> : <Icon size={22} />}
+      <span className="text-xs font-semibold">{ready ? readyLabel : label}</span>
+      <span className="w-full truncate text-[11px] opacity-75">{ready ? file.name : 'Toca para tomar foto'}</span>
+    </label>
+  );
+}
+
 const ProductRow = React.memo(function ProductRow({ producto, onOpen }) {
   return (
-    <div
+    <button
+      type="button"
       onClick={() => onOpen(producto)}
-      className="group bg-white border border-slate-100 rounded-[28px] p-4 flex items-center gap-4 hover:border-indigo-100 hover:shadow-xl hover:shadow-indigo-500/5 transition-all duration-300 cursor-pointer active:scale-[0.98]"
+      className="group flex w-full items-center gap-4 p-4 text-left transition hover:bg-slate-50/80 active:bg-slate-100"
     >
-      <div className="w-16 h-16 rounded-2xl bg-slate-50 flex items-center justify-center overflow-hidden border border-slate-100">
+      <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
         {producto.imagen ? (
           <img
             src={producto.imagen}
-            className="w-full h-full object-cover"
+            className="h-full w-full object-cover"
             alt=""
             loading="lazy"
             decoding="async"
           />
         ) : (
-          <Package size={24} className="text-slate-200" />
+          <Package size={22} className="text-slate-300" />
         )}
       </div>
-      <div className="flex-1">
-        <h3 className="text-sm font-black text-slate-800 mb-1">{producto.nombre}</h3>
-        <div className="flex gap-2">
-          <Badge variant={producto.cantidad > 5 ? "success" : "warning"}>{producto.cantidad} disponibles</Badge>
-          {producto.requiresSizeSelection && <Badge variant="indigo">Con Tallas</Badge>}
+      <div className="min-w-0 flex-1">
+        <h3 className="mb-1.5 truncate text-sm font-semibold text-slate-900">{producto.nombre}</h3>
+        <div className="flex flex-wrap gap-1.5">
+          <Badge tone={stockTone(producto.cantidad)} className="tabular">
+            {producto.cantidad > 0 ? `${producto.cantidad} disponibles` : 'Agotado'}
+          </Badge>
+          {producto.requiresSizeSelection && <Badge tone="brand">Con tallas</Badge>}
         </div>
       </div>
-      <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-300 group-hover:bg-indigo-600 group-hover:text-white transition-all">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-400 transition group-hover:bg-brand-600 group-hover:text-white">
         <ChevronRight size={18} />
       </div>
-    </div>
+    </button>
   );
 });
 

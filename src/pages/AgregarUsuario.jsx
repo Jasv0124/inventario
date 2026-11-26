@@ -4,10 +4,13 @@ import { createUserWithEmailAndPassword, getAuth, signOut, updateProfile } from 
 import { doc, getFirestore, setDoc } from 'firebase/firestore';
 import { firebaseConfig } from '../firebase';
 import { DEFAULT_SEDE, SEDES, buildUserDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
+import { Eye, EyeOff, Lock, Mail, MapPin, ShieldCheck, User, UserPlus, Info } from 'lucide-react';
+import { AdminLayout, Alert, Card, CardHeader, Field, IconInput, Spinner } from '../components/ui';
 
 function AgregarUsuario() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [nombre, setNombre] = useState('');
   const [sede, setSede] = useState(DEFAULT_SEDE);
   const [loading, setLoading] = useState(false);
@@ -72,78 +75,117 @@ function AgregarUsuario() {
   };
 
   return (
-    <div className="page-shell">
-      <div className="app-panel max-w-md mx-auto">
-        <h2 className="section-title mb-2">Agregar Nuevo Usuario</h2>
-        <p className="section-subtitle mb-6">Crea una cuenta para el equipo de inventario.</p>
-        {errorMsg && (
-          <div className="mb-4 rounded-2xl bg-red-50 border border-red-200 p-4 text-red-700">{errorMsg}</div>
-        )}
-        {successMsg && (
-          <div className="mb-4 rounded-2xl bg-green-50 border border-green-200 p-4 text-green-700">{successMsg}</div>
-        )}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block mb-2 font-medium text-gray-700">Nombre completo</label>
-            <input
-              type="text"
-              value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              required
-              className="input-field"
-              placeholder="Ej: Juan Perez"
-            />
-          </div>
+    <AdminLayout
+      title="Nuevo usuario"
+      description="Crea una cuenta de operador para el equipo de inventario."
+      maxWidth="max-w-5xl"
+    >
+      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+        <Card>
+          <CardHeader icon={UserPlus} tone="brand" title="Datos de la cuenta" subtitle="Todos los campos son obligatorios" />
 
-          <div>
-            <label className="block mb-2 font-medium text-gray-700">Correo electronico</label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="input-field"
-              placeholder="usuario@ejemplo.com"
-            />
-          </div>
+          <form onSubmit={handleSubmit} className="space-y-5 p-5">
+            {errorMsg && <Alert tone="danger" onClose={() => setErrorMsg('')}>{errorMsg}</Alert>}
+            {successMsg && <Alert tone="success" onClose={() => setSuccessMsg('')}>{successMsg}</Alert>}
 
-          <div>
-            <label className="block mb-2 font-medium text-gray-700">Contrasena</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={6}
-              className="input-field"
-              placeholder="Minimo 6 caracteres"
-            />
-          </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Nombre completo" htmlFor="nuevo-nombre">
+                <IconInput
+                  id="nuevo-nombre"
+                  icon={User}
+                  type="text"
+                  value={nombre}
+                  onChange={(e) => setNombre(e.target.value)}
+                  required
+                  placeholder="Ej: Juan Pérez"
+                />
+              </Field>
 
-          <div>
-            <label className="block mb-2 font-medium text-gray-700">Sede</label>
-            <select
-              value={sede}
-              onChange={(e) => setSede(e.target.value)}
-              required
-              className="select-field"
-            >
-              {SEDES.map(item => (
-                <option key={item.value} value={item.value}>{item.label}</option>
-              ))}
-            </select>
-          </div>
+              <Field label="Correo electrónico" htmlFor="nuevo-email">
+                <IconInput
+                  id="nuevo-email"
+                  icon={Mail}
+                  type="email"
+                  autoComplete="off"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  placeholder="usuario@ejemplo.com"
+                />
+              </Field>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className={`btn-primary w-full ${loading ? 'opacity-70' : ''}`}
-          >
-            {loading ? 'Creando...' : 'Crear Usuario'}
-          </button>
-        </form>
+              <Field label="Contraseña" htmlFor="nuevo-password" hint="Mínimo 6 caracteres">
+                <div className="relative">
+                  <Lock size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="nuevo-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    minLength={6}
+                    className="input-field pl-10 pr-11"
+                    placeholder="••••••"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(visible => !visible)}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  >
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </Field>
+
+              <Field label="Sede" htmlFor="nuevo-sede" hint="Define qué inventario verá el operador">
+                <select
+                  id="nuevo-sede"
+                  value={sede}
+                  onChange={(e) => setSede(e.target.value)}
+                  required
+                  className="select-field"
+                >
+                  {SEDES.map(item => (
+                    <option key={item.value} value={item.value}>{item.label}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
+              <button type="submit" disabled={loading} className="btn-primary">
+                {loading ? <Spinner size={16} /> : <UserPlus size={16} />}
+                {loading ? 'Creando...' : 'Crear usuario'}
+              </button>
+            </div>
+          </form>
+        </Card>
+
+        <aside className="space-y-4">
+          <Card className="p-5">
+            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Info size={16} className="text-brand-600" /> Cómo funciona
+            </div>
+            <ul className="space-y-3 text-sm text-slate-600">
+              <li className="flex gap-3">
+                <ShieldCheck size={16} className="mt-0.5 shrink-0 text-emerald-600" />
+                El usuario se crea con rol <span className="font-medium text-slate-900">operador</span>.
+              </li>
+              <li className="flex gap-3">
+                <MapPin size={16} className="mt-0.5 shrink-0 text-sky-600" />
+                Solo verá y entregará productos de la sede asignada.
+              </li>
+              <li className="flex gap-3">
+                <Lock size={16} className="mt-0.5 shrink-0 text-amber-600" />
+                Comparte la contraseña de forma segura; podrá ingresar de inmediato.
+              </li>
+            </ul>
+          </Card>
+        </aside>
       </div>
-    </div>
+    </AdminLayout>
   );
 }
 
