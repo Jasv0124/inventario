@@ -19,12 +19,20 @@ const EMAIL_SEDES_MAP = {
   'lauracant@gmail.com': ['galapa', 'arenosa'],
 };
 
-// Sedes cuyos operadores pueden subir productos nuevos desde su propia cuenta
+// Sedes cuyos operadores pueden subir productos/EPP desde su propia cuenta
 // (además de entregar), sin tener que entrar como administrador.
-const SEDES_CON_CARGA_DE_PRODUCTOS = ['cartagena'];
+//   'todas'  → pueden subir a cualquier sede (CD)
+//   'propia' → solo pueden subir a su propia sede
+const PERMISOS_CARGA_DE_PRODUCTOS = {
+  cartagena: 'todas',
+};
 
 export function canUploadProducts(sede) {
-  return SEDES_CON_CARGA_DE_PRODUCTOS.includes(sede);
+  return Boolean(PERMISOS_CARGA_DE_PRODUCTOS[sede]);
+}
+
+export function canUploadToAllSedes(sede) {
+  return PERMISOS_CARGA_DE_PRODUCTOS[sede] === 'todas';
 }
 
 export function normalizeEmail(email = '') {

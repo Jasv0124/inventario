@@ -14,9 +14,9 @@ const filaVacia = () => ({ genero: '', talla: '', cantidad: '' });
  * - Sin `sedeFija`: muestra un selector de sede (uso del administrador).
  * - Con `sedeFija`: el producto se crea siempre en esa sede (uso del operador).
  */
-function NuevoProductoForm({ sedeFija, onCreated, onImageUploaded, onError }) {
+function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, onCreated, onImageUploaded, onError }) {
   const [nombre, setNombre] = useState('');
-  const [sede, setSede] = useState(DEFAULT_SEDE);
+  const [sede, setSede] = useState(sedeInicial);
   const [tallas, setTallas] = useState([filaVacia()]);
   const [imagen, setImagen] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -85,8 +85,8 @@ function NuevoProductoForm({ sedeFija, onCreated, onImageUploaded, onError }) {
       const docRef = await addDoc(collection(db, 'productos'), productoData);
       onCreated?.({ id: docRef.id, ...productoData });
 
+      // La sede elegida se conserva para poder cargar varios productos seguidos al mismo CD.
       setNombre('');
-      setSede(DEFAULT_SEDE);
       setTallas([filaVacia()]);
       setFormErrors({});
       const imagenParaSubir = imagen;
@@ -123,7 +123,7 @@ function NuevoProductoForm({ sedeFija, onCreated, onImageUploaded, onError }) {
             Se agregará al inventario de <span className="font-semibold text-slate-900">{getSedeLabel(sedeFija)}</span>
           </p>
         ) : (
-          <Field label="Sede del inventario" htmlFor="sede-producto" error={formErrors.sede}>
+          <Field label="Sede (CD) de destino" htmlFor="sede-producto" error={formErrors.sede}>
             <select
               id="sede-producto"
               value={sede}

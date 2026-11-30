@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { Alert, Avatar, Badge, Card, CardHeader, EmptyState, Field, IconInput, Logo, Modal, SearchInput, SegmentedControl, TabBar, Toast, stockTone } from '../components/ui';
 import NuevoProductoForm from '../components/NuevoProductoForm';
-import { DEFAULT_SEDE, SEDES, canUploadProducts, getAllowedSedesByEmail, getCleanDisplayName, getFallbackSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
+import { DEFAULT_SEDE, SEDES, canUploadProducts, canUploadToAllSedes, getAllowedSedesByEmail, getCleanDisplayName, getFallbackSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
 
 const Historial = lazy(() => import('./historialuser'));
 
@@ -259,6 +259,7 @@ function UserDashboard() {
   const totalUnidades = productos.reduce((sum, p) => sum + (p.cantidad || 0), 0);
   const agotados = productos.filter(p => p.cantidad <= 0).length;
   const puedeSubir = canUploadProducts(userSede);
+  const subeATodas = canUploadToAllSedes(userSede);
   const vistaActual = vista === 'subir' && !puedeSubir ? 'productos' : vista;
   const vistas = [
     { value: 'productos', label: 'Entregar', icon: Package },
@@ -335,12 +336,19 @@ function UserDashboard() {
               <CardHeader
                 icon={PackagePlus}
                 tone="brand"
-                title="Subir producto"
-                subtitle={`Ingreso de inventario · ${getSedeLabel(userSede)}`}
+                title="Subir producto o EPP"
+                subtitle={subeATodas ? 'Elige el CD al que llega el inventario' : `Ingreso de inventario · ${getSedeLabel(userSede)}`}
               />
+              {subeATodas && (
+                <p className="flex items-start gap-2 px-5 pt-4 text-sm text-slate-500">
+                  <MapPin size={15} className="mt-0.5 shrink-0 text-slate-400" />
+                  Lo que subas a otro CD queda en el inventario de ese CD; en tu lista de entregas solo ves los productos de {getSedeLabel(userSede)}.
+                </p>
+              )}
               <NuevoProductoForm
-                sedeFija={userSede}
-                onCreated={(producto) => setSuccessMsg(`"${producto.nombre}" se agregó al inventario`)}
+                sedeFija={subeATodas ? undefined : userSede}
+                sedeInicial={userSede}
+                onCreated={(producto) => setSuccessMsg(`"${producto.nombre}" se agregó a ${getSedeLabel(producto.sede)}`)}
                 onError={setError}
               />
             </Card>
