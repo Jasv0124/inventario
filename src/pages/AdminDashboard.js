@@ -3,7 +3,7 @@ import { collection, getDocs, deleteDoc, doc } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { useNavigate } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
-import { DEFAULT_SEDE, SEDES, getSedeLabel } from '../utils/sedes';
+import { DEFAULT_SEDE, UBICACIONES, getSedeLabel } from '../utils/sedes';
 import {
   Plus, Trash2, Download, UserPlus, Boxes, AlertTriangle,
   Package, Users, ChevronRight, Loader2, Clock, CheckCircle2
@@ -217,7 +217,7 @@ function AdminDashboard() {
                   title="Filtrar por sede"
                 >
                   <option value="todas">Todas</option>
-                  {SEDES.map(item => (
+                  {UBICACIONES.map(item => (
                     <option key={item.value} value={item.value}>{item.label}</option>
                   ))}
                 </select>
@@ -349,7 +349,7 @@ function AdminDashboard() {
               className="select-field"
             >
               <option value="todas">Todas las sedes</option>
-              {SEDES.map(item => (
+              {UBICACIONES.map(item => (
                 <option key={item.value} value={item.value}>{item.label}</option>
               ))}
             </select>

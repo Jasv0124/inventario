@@ -14,7 +14,7 @@ import {
 import { AdminLayout, Alert, Badge, Card, EmptyState, Modal, SearchInput, StatCard, stockTone } from '../components/ui';
 import AjustarExistenciasModal from '../components/AjustarExistenciasModal';
 import { formatProductDate, getVariantes } from '../utils/productos';
-import { DEFAULT_SEDE, SEDES, getSedeLabel } from '../utils/sedes';
+import { DEFAULT_SEDE, UBICACIONES, getSedeLabel } from '../utils/sedes';
 
 function ProductosAdmin() {
   const [productos, setProductos] = useState([]);
@@ -129,7 +129,7 @@ function ProductosAdmin() {
               aria-label="Filtrar por sede"
             >
               <option value="todas">Todas las sedes</option>
-              {SEDES.map(item => (
+              {UBICACIONES.map(item => (
                 <option key={item.value} value={item.value}>{item.label}</option>
               ))}
             </select>

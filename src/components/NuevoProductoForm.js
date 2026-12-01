@@ -4,17 +4,21 @@ import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { v4 as uuidv4 } from 'uuid';
 import { AlertCircle, Boxes, CheckCircle2, Image as ImageIcon, Loader2, MapPin, Plus, Trash2 } from 'lucide-react';
 import { auth, db, storage } from '../firebase';
-import { DEFAULT_SEDE, SEDES, getSedeLabel } from '../utils/sedes';
+import { DEFAULT_SEDE, SEDES, UBICACIONES, getSedeLabel } from '../utils/sedes';
 import { Field } from './ui';
 
 const filaVacia = () => ({ genero: '', talla: '', cantidad: '' });
+const TODAS_LAS_SEDES = 'todas';
 
 /**
  * Formulario para crear un producto nuevo en el inventario.
- * - Sin `sedeFija`: muestra un selector de sede (uso del administrador).
- * - Con `sedeFija`: el producto se crea siempre en esa sede (uso del operador).
+ * - Sin `sedeFija`: muestra un selector de sede (CD).
+ * - Con `sedeFija`: el producto se crea siempre en esa sede.
+ * - `permitirTodas`: agrega la opción "Todos los CD", que crea el producto
+ *   en cada CD con las mismas tallas y cantidades.
+ * `onCreated(producto, sedesDestino)` se llama una vez por cada producto creado.
  */
-function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, onCreated, onImageUploaded, onError }) {
+function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, permitirTodas = false, onCreated, onImageUploaded, onError }) {
   const [nombre, setNombre] = useState('');
   const [sede, setSede] = useState(sedeInicial);
   const [tallas, setTallas] = useState([filaVacia()]);
@@ -46,13 +50,14 @@ function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, onCreated, on
     return Object.keys(errors).length === 0;
   };
 
-  const uploadProductImage = async (productId, file) => {
+  // Sube la foto una sola vez y la asigna a todos los productos creados.
+  const uploadProductImage = async (productIds, file) => {
     try {
-      const imgRef = ref(storage, `productos/${productId}/${uuidv4()}-${file.name}`);
+      const imgRef = ref(storage, `productos/${productIds[0]}/${uuidv4()}-${file.name}`);
       const snap = await uploadBytes(imgRef, file);
       const imageUrl = await getDownloadURL(snap.ref);
-      await updateDoc(doc(db, 'productos', productId), { imagen: imageUrl });
-      onImageUploaded?.(productId, imageUrl);
+      await Promise.all(productIds.map(productId => updateDoc(doc(db, 'productos', productId), { imagen: imageUrl })));
+      productIds.forEach(productId => onImageUploaded?.(productId, imageUrl));
     } catch (e) {
       console.error(e);
       onError?.('Producto guardado, pero no se pudo subir la imagen');
@@ -72,18 +77,26 @@ function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, onCreated, on
         return acc;
       }, {});
 
-      const productoData = {
-        nombre,
-        tallas: tallasObj,
-        cantidad: totalInventario,
-        imagen: '',
-        sede: sedeDestino,
-        fechaCreacion: new Date(),
-        creadoPor: auth.currentUser?.email || null,
-      };
+      const sedesDestino = sedeDestino === TODAS_LAS_SEDES
+        ? SEDES.map(item => item.value)
+        : [sedeDestino];
+      const fechaCreacion = new Date();
+      const idsCreados = [];
 
-      const docRef = await addDoc(collection(db, 'productos'), productoData);
-      onCreated?.({ id: docRef.id, ...productoData });
+      for (const sedeProducto of sedesDestino) {
+        const productoData = {
+          nombre,
+          tallas: tallasObj,
+          cantidad: totalInventario,
+          imagen: '',
+          sede: sedeProducto,
+          fechaCreacion,
+          creadoPor: auth.currentUser?.email || null,
+        };
+        const docRef = await addDoc(collection(db, 'productos'), productoData);
+        idsCreados.push(docRef.id);
+        onCreated?.({ id: docRef.id, ...productoData }, sedesDestino);
+      }
 
       // La sede elegida se conserva para poder cargar varios productos seguidos al mismo CD.
       setNombre('');
@@ -94,7 +107,7 @@ function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, onCreated, on
       if (imageInputRef.current) imageInputRef.current.value = '';
 
       if (imagenParaSubir) {
-        void uploadProductImage(docRef.id, imagenParaSubir);
+        void uploadProductImage(idsCreados, imagenParaSubir);
       }
     } catch (e) {
       console.error(e);
@@ -123,16 +136,24 @@ function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, onCreated, on
             Se agregará al inventario de <span className="font-semibold text-slate-900">{getSedeLabel(sedeFija)}</span>
           </p>
         ) : (
-          <Field label="Sede (CD)" htmlFor="sede-producto" error={formErrors.sede}>
+          <Field
+            label="Sede (CD)"
+            htmlFor="sede-producto"
+            error={formErrors.sede}
+            hint={sede === TODAS_LAS_SEDES ? `Se creará en los ${SEDES.length} CD, cada uno con las cantidades de abajo.` : undefined}
+          >
             <select
               id="sede-producto"
               value={sede}
               onChange={e => setSede(e.target.value)}
               className={`select-field ${formErrors.sede ? 'input-error' : ''}`}
             >
-              {SEDES.map(item => (
+              {UBICACIONES.map(item => (
                 <option key={item.value} value={item.value}>{item.label}</option>
               ))}
+              {permitirTodas && (
+                <option value={TODAS_LAS_SEDES}>Todos los CD</option>
+              )}
             </select>
           </Field>
         )}
@@ -210,7 +231,7 @@ function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, onCreated, on
           <div>
             <p className="text-xs font-medium text-brand-700/80">Total acumulado</p>
             <p className="tabular text-xl font-bold text-brand-700">
-              {totalInventario} <span className="text-sm font-medium">unidades</span>
+              {totalInventario} <span className="text-sm font-medium">{sedeDestino === TODAS_LAS_SEDES ? 'unidades por CD' : 'unidades'}</span>
             </p>
           </div>
           <Boxes size={22} className="text-brand-400" />

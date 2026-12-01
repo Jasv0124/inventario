@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback, lazy, Suspense } from 'react';
-import { collection, onSnapshot, doc, updateDoc, addDoc, query, where, getDocs, getDoc } from 'firebase/firestore';
+import { collection, onSnapshot, doc, updateDoc, addDoc, query, where, getDocs, getDoc, runTransaction } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { auth, db, storage } from '../firebase';
 import { getAuth, signOut } from 'firebase/auth';
@@ -13,7 +13,8 @@ import {
 import { Alert, Avatar, Badge, Card, CardHeader, EmptyState, Field, IconInput, Logo, Modal, SearchInput, SegmentedControl, TabBar, Toast, stockTone } from '../components/ui';
 import NuevoProductoForm from '../components/NuevoProductoForm';
 import AjustarExistenciasModal from '../components/AjustarExistenciasModal';
-import { DEFAULT_SEDE, SEDES, isBodegaCentral, getAllowedSedesByEmail, getCleanDisplayName, getFallbackSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
+import { cloneTallas } from '../utils/productos';
+import { DEFAULT_SEDE, SEDES, UBICACIONES, isBodegaCentral, getAllowedSedesByEmail, getCleanDisplayName, getFallbackSedeByEmail, getForcedSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
 
 const Historial = lazy(() => import('./historialuser'));
 
@@ -197,15 +198,7 @@ function UserDashboard() {
         fotoURL = await getDownloadURL(snapFoto.ref);
       }
 
-      const updateData = { cantidad: productoSeleccionado.cantidad - cantidad };
-      if (isSizeFilteredProduct(productoSeleccionado)) {
-        const newTallas = { ...productoSeleccionado.tallas };
-        newTallas[genero][talla].cantidad -= cantidad;
-        updateData.tallas = newTallas;
-      }
-
-      await updateDoc(doc(db, 'productos', productoSeleccionado.id), updateData);
-      await addDoc(collection(db, 'historial'), {
+      const registro = {
         productoId: productoSeleccionado.id,
         productoNombre: productoSeleccionado.nombre,
         cantidadEntregada: cantidad,
@@ -218,12 +211,35 @@ function UserDashboard() {
         evidenciaFoto: fotoURL,
         evidenciaDanio: null,
         sede: userSede,
-        // Despacho desde la bodega central: a qué CD se envió
-        ...(modoDespacho ? { tipo: 'despacho_cd', cdDestino } : {}),
-      });
+      };
+
+      if (modoDespacho) {
+        await registrarDespachoACd({
+          producto: productoSeleccionado,
+          cantidad,
+          genero,
+          talla,
+          usaTallas: isSizeFilteredProduct(productoSeleccionado),
+          sedeOrigen: userSede,
+          cdDestino,
+          registro,
+        });
+      } else {
+        const updateData = { cantidad: productoSeleccionado.cantidad - cantidad };
+        if (isSizeFilteredProduct(productoSeleccionado)) {
+          const newTallas = { ...productoSeleccionado.tallas };
+          newTallas[genero][talla].cantidad -= cantidad;
+          updateData.tallas = newTallas;
+        }
+
+        await updateDoc(doc(db, 'productos', productoSeleccionado.id), updateData);
+        await addDoc(collection(db, 'historial'), registro);
+      }
 
       setSuccessMsg(modoDespacho
-        ? `Despacho a ${getSedeLabel(cdDestino)} registrado`
+        ? (cdDestino === userSede
+          ? `Despacho a ${getSedeLabel(cdDestino)} registrado`
+          : `Despacho registrado: ${cantidad} unid. sumadas a ${getSedeLabel(cdDestino)}`)
         : 'Entrega registrada con éxito');
       setModalEntregarOpen(false);
       // Reset form
@@ -233,7 +249,9 @@ function UserDashboard() {
       setEvidenciaFoto(null);
     } catch (e) {
       console.error(e);
-      setError('Error al registrar entrega');
+      setError(ERRORES_DESPACHO.includes(e.message)
+        ? e.message
+        : modoDespacho ? 'Error al registrar el despacho' : 'Error al registrar entrega');
     } finally {
       setIsSubmitting(false);
     }
@@ -253,6 +271,7 @@ function UserDashboard() {
     setGenero('');
     setTalla('');
     setFormErrors({});
+    setError(null);
     setModalEntregarOpen(true);
   }, []);
 
@@ -337,7 +356,7 @@ function UserDashboard() {
                 setSearchTerm('');
                 setUserSede(value);
               }}
-              options={SEDES
+              options={UBICACIONES
                 .filter(sede => allowedSedes.includes(sede.value))
                 .map(sede => ({ value: sede.value, label: sede.label }))}
             />
@@ -365,15 +384,26 @@ function UserDashboard() {
                 icon={PackagePlus}
                 tone="brand"
                 title="Subir producto o EPP nuevo"
-                subtitle="Se agrega al stock de la bodega central"
+                subtitle="Elige a qué CD lo agregas, o a todos"
               />
-              <p className="flex items-start gap-2 px-5 pt-4 text-sm text-slate-500">
-                <Plus size={15} className="mt-0.5 shrink-0 text-slate-400" />
-                ¿El producto ya existe? No lo crees de nuevo: en "Despachar" toca el botón + del producto para sumarle unidades.
-              </p>
+              <div className="space-y-2 px-5 pt-4 text-sm text-slate-500">
+                <p className="flex items-start gap-2">
+                  <MapPin size={15} className="mt-0.5 shrink-0 text-slate-400" />
+                  Lo que agregues a {getSedeLabel(userSede)} es tu stock para despachar. Lo que agregues a otro CD queda en el inventario de ese CD.
+                </p>
+                <p className="flex items-start gap-2">
+                  <Plus size={15} className="mt-0.5 shrink-0 text-slate-400" />
+                  ¿El producto ya está en tu stock? No lo crees de nuevo: en "Despachar" toca su botón + para sumarle unidades.
+                </p>
+              </div>
               <NuevoProductoForm
-                sedeFija={userSede}
-                onCreated={(producto) => setSuccessMsg(`"${producto.nombre}" se agregó a tu stock`)}
+                sedeInicial={userSede}
+                permitirTodas
+                onCreated={(producto, sedesDestino) => setSuccessMsg(
+                  sedesDestino.length > 1
+                    ? `"${producto.nombre}" se agregó a los ${sedesDestino.length} CD`
+                    : `"${producto.nombre}" se agregó a ${getSedeLabel(producto.sede)}`
+                )}
                 onError={setError}
               />
             </Card>
@@ -483,6 +513,10 @@ function UserDashboard() {
               </Badge>
             </div>
 
+            {error && (
+              <Alert tone="danger" onClose={() => setError(null)}>{error}</Alert>
+            )}
+
             {esCentral && (
               <SegmentedControl
                 value={tipoDestino}
@@ -496,7 +530,12 @@ function UserDashboard() {
 
             {modoDespacho ? (
               <>
-                <Field label="CD de destino" htmlFor="cd-destino" error={formErrors.cdDestino}>
+                <Field
+                  label="CD de destino"
+                  htmlFor="cd-destino"
+                  error={formErrors.cdDestino}
+                  hint={cdDestino ? `Se descuenta de tu stock y se suma al inventario de ${getSedeLabel(cdDestino)}.` : undefined}
+                >
                   <select
                     id="cd-destino"
                     value={cdDestino}
@@ -824,6 +863,129 @@ const ProductRow = React.memo(function ProductRow({ producto, onOpen, onRestock 
   );
 });
 
+// ─── DESPACHO DESDE LA BODEGA CENTRAL ─────────────────────────────────────────
+
+const ERROR_SIN_STOCK = 'No hay suficiente stock para este despacho';
+const ERROR_PRODUCTO_NO_EXISTE = 'El producto ya no existe';
+const ERRORES_DESPACHO = [ERROR_SIN_STOCK, ERROR_PRODUCTO_NO_EXISTE];
+
+function normalizarNombre(nombre = '') {
+  return nombre.trim().toLocaleLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+}
+
+// Busca en el CD destino un producto con el mismo nombre (sin importar
+// mayúsculas ni tildes). Devuelve su id o null si el CD no lo tiene.
+async function buscarProductoEnCd(nombre, cdDestino) {
+  const snapshot = cdDestino === DEFAULT_SEDE
+    // Los productos antiguos sin sede pertenecen a la sede por defecto
+    ? await getDocs(collection(db, 'productos'))
+    : await getDocs(query(collection(db, 'productos'), where('sede', '==', cdDestino)));
+  const clave = normalizarNombre(nombre);
+  const encontrado = snapshot.docs.find(documento => {
+    const data = documento.data();
+    return (data.sede || DEFAULT_SEDE) === cdDestino && normalizarNombre(data.nombre) === clave;
+  });
+  return encontrado?.id || null;
+}
+
+/**
+ * Registra un despacho de la bodega central a un CD en una sola transacción:
+ * descuenta del stock de origen, suma al mismo producto en el CD destino
+ * (o lo crea allí si no existe), deja constancia en el historial de existencias
+ * de ambos productos y guarda el registro en el historial de entregas.
+ * Si el destino es la misma sede de origen, solo se descuenta.
+ */
+async function registrarDespachoACd({ producto, cantidad, genero, talla, usaTallas, sedeOrigen, cdDestino, registro }) {
+  const email = auth.currentUser?.email || null;
+  const fecha = registro.fecha;
+  const origenRef = doc(db, 'productos', producto.id);
+  const sumaADestino = cdDestino !== sedeOrigen;
+  const destinoId = sumaADestino ? await buscarProductoEnCd(producto.nombre, cdDestino) : null;
+  const destinoRef = sumaADestino
+    ? (destinoId ? doc(db, 'productos', destinoId) : doc(collection(db, 'productos')))
+    : null;
+  const historialRef = doc(collection(db, 'historial'));
+  const detalle = (signo) => [{
+    genero: usaTallas ? genero : 'General',
+    talla: usaTallas ? talla : '',
+    cantidad: signo * cantidad,
+  }];
+
+  await runTransaction(db, async transaction => {
+    const origenSnap = await transaction.get(origenRef);
+    const destinoSnap = destinoRef && destinoId ? await transaction.get(destinoRef) : null;
+    if (!origenSnap.exists()) throw new Error(ERROR_PRODUCTO_NO_EXISTE);
+
+    // 1. Descontar del stock de origen
+    const origen = origenSnap.data();
+    const stockOrigen = Number.parseInt(origen.cantidad, 10) || 0;
+    if (stockOrigen < cantidad) throw new Error(ERROR_SIN_STOCK);
+    const origenUpdate = { cantidad: stockOrigen - cantidad, fechaActualizacion: fecha };
+    if (usaTallas) {
+      const tallasOrigen = cloneTallas(origen.tallas);
+      const stockTalla = Number.parseInt(tallasOrigen[genero]?.[talla]?.cantidad, 10) || 0;
+      if (stockTalla < cantidad) throw new Error(ERROR_SIN_STOCK);
+      tallasOrigen[genero][talla] = { ...tallasOrigen[genero][talla], cantidad: stockTalla - cantidad };
+      origenUpdate.tallas = tallasOrigen;
+    }
+    transaction.update(origenRef, origenUpdate);
+    transaction.set(doc(collection(origenRef, 'historialExistencias')), {
+      fecha,
+      ajusteTotal: -cantidad,
+      stockAnterior: stockOrigen,
+      stockNuevo: stockOrigen - cantidad,
+      realizadoPor: email,
+      motivo: `Despacho a CD ${getSedeLabel(cdDestino)}`,
+      detalles: detalle(-1),
+    });
+
+    // 2. Sumar al CD destino (o crear el producto allí)
+    if (destinoRef) {
+      let stockDestinoAnterior = 0;
+      if (destinoSnap?.exists()) {
+        const destino = destinoSnap.data();
+        stockDestinoAnterior = Number.parseInt(destino.cantidad, 10) || 0;
+        const destinoUpdate = { cantidad: stockDestinoAnterior + cantidad, fechaActualizacion: fecha };
+        if (usaTallas) {
+          const tallasDestino = cloneTallas(destino.tallas);
+          if (!tallasDestino[genero]) tallasDestino[genero] = {};
+          const stockTallaDestino = Number.parseInt(tallasDestino[genero][talla]?.cantidad, 10) || 0;
+          tallasDestino[genero][talla] = { ...(tallasDestino[genero][talla] || {}), cantidad: stockTallaDestino + cantidad };
+          destinoUpdate.tallas = tallasDestino;
+        }
+        transaction.update(destinoRef, destinoUpdate);
+      } else {
+        transaction.set(destinoRef, {
+          nombre: origen.nombre,
+          tallas: usaTallas ? { [genero]: { [talla]: { cantidad } } } : {},
+          cantidad,
+          imagen: origen.imagen || '',
+          sede: cdDestino,
+          fechaCreacion: fecha,
+          creadoPor: email,
+        });
+      }
+      transaction.set(doc(collection(destinoRef, 'historialExistencias')), {
+        fecha,
+        ajusteTotal: cantidad,
+        stockAnterior: stockDestinoAnterior,
+        stockNuevo: stockDestinoAnterior + cantidad,
+        realizadoPor: email,
+        motivo: `Recibido de bodega central (${getSedeLabel(sedeOrigen)})`,
+        detalles: detalle(1),
+      });
+    }
+
+    // 3. Registro en el historial de entregas
+    transaction.set(historialRef, {
+      ...registro,
+      tipo: 'despacho_cd',
+      cdDestino,
+      productoDestinoId: destinoRef?.id || null,
+    });
+  });
+}
+
 function normalizeProducto(producto) {
   const nombre = producto?.nombre || 'Sin nombre';
   const tipo = producto?.tipo?.toLowerCase() || '';
@@ -871,6 +1033,10 @@ function isSizeProductName(nombreLower, tipoLower) {
 }
 
 async function resolveUserSede(user) {
+  // Una sede asignada por correo en utils/sedes.js manda sobre la guardada en la cuenta
+  const forcedSede = getForcedSedeByEmail(user?.email);
+  if (forcedSede) return forcedSede;
+
   const authProfileSede = getSedeFromDisplayName(user?.displayName);
   const fallbackSede = getFallbackSedeByEmail(user?.email) || authProfileSede;
 

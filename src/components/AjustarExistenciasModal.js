@@ -303,6 +303,9 @@ function AjustarExistenciasModal({ producto, onClose, onSaved, soloSumar = false
                     {registro.ajusteTotal > 0 ? '+' : ''}{registro.ajusteTotal}
                   </Badge>
                 </div>
+                {registro.motivo && (
+                  <p className="mt-1.5 text-xs font-medium text-slate-600">{registro.motivo}</p>
+                )}
                 {registro.detalles?.length > 0 && (
                   <p className="mt-2 text-xs text-slate-500">
                     {registro.detalles.map(detalle => `${detalle.genero}${detalle.talla ? ` ${detalle.talla}` : ''}: ${detalle.cantidad > 0 ? '+' : ''}${detalle.cantidad}`).join(' · ')}

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { collection, doc, getDocs, query, orderBy, updateDoc } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, storage } from '../firebase';
-import { DEFAULT_SEDE, SEDES, getSedeLabel } from '../utils/sedes';
+import { DEFAULT_SEDE, UBICACIONES, getSedeLabel } from '../utils/sedes';
 import {
   Package, X, Calendar, User, UserCheck, Hash,
   ClipboardList, Eye, ChevronDown, MapPin, Ruler,
@@ -134,7 +134,7 @@ function Historial() {
             aria-label="Filtrar historial por sede"
           >
             <option value="todas">Todas las sedes</option>
-            {SEDES.map(sede => (
+            {UBICACIONES.map(sede => (
               <option key={sede.value} value={sede.value}>{sede.label}</option>
             ))}
           </select>

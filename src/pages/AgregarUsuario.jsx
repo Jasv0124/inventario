@@ -3,7 +3,7 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import { createUserWithEmailAndPassword, getAuth, signOut, updateProfile } from 'firebase/auth';
 import { doc, getFirestore, setDoc } from 'firebase/firestore';
 import { firebaseConfig } from '../firebase';
-import { DEFAULT_SEDE, SEDES, buildUserDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
+import { DEFAULT_SEDE, UBICACIONES, buildUserDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
 import { Eye, EyeOff, Lock, Mail, MapPin, ShieldCheck, User, UserPlus, Info } from 'lucide-react';
 import { AdminLayout, Alert, Card, CardHeader, Field, IconInput, Spinner } from '../components/ui';
 
@@ -147,7 +147,7 @@ function AgregarUsuario() {
                   required
                   className="select-field"
                 >
-                  {SEDES.map(item => (
+                  {UBICACIONES.map(item => (
                     <option key={item.value} value={item.value}>{item.label}</option>
                   ))}
                 </select>

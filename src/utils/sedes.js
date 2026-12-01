@@ -1,3 +1,4 @@
+// Centros de distribución (CD)
 export const SEDES = [
   { value: 'galapa', label: 'Galapa' },
   { value: 'arenosa', label: 'Arenosa' },
@@ -5,6 +6,30 @@ export const SEDES = [
   { value: 'cartagena', label: 'Cartagena' },
   { value: 'ka', label: 'K.A' },
 ];
+
+// Bodega central: ubicación propia (no es un CD). Su usuario tiene el stock de
+// todos los productos/EPP, los sube, les suma existencias y los despacha a los
+// CD. Cada despacho se descuenta de este stock y se suma al CD que lo recibe.
+export const SEDE_BODEGA_CENTRAL = 'bodega_central';
+export const BODEGA_CENTRAL = { value: SEDE_BODEGA_CENTRAL, label: 'Bodega central' };
+
+// Todas las ubicaciones con inventario: la bodega central y los CD
+export const UBICACIONES = [BODEGA_CENTRAL, ...SEDES];
+
+export function isBodegaCentral(sede) {
+  return sede === SEDE_BODEGA_CENTRAL;
+}
+
+// Cuentas ya creadas que se asignan a una sede por correo. Tiene prioridad
+// sobre la sede guardada en la cuenta; sirve para mover una cuenta existente
+// (por ejemplo, a la bodega central) sin tener que crearla de nuevo.
+const EMAIL_SEDE_FORZADA = {
+  // 'correo@ejemplo.com': SEDE_BODEGA_CENTRAL,
+};
+
+export function getForcedSedeByEmail(email) {
+  return EMAIL_SEDE_FORZADA[normalizeEmail(email)] || '';
+}
 
 export const DEFAULT_SEDE = 'galapa';
 
@@ -19,15 +44,6 @@ const EMAIL_SEDES_MAP = {
   'lauracant@gmail.com': ['galapa', 'arenosa'],
 };
 
-// Sede que funciona como bodega central: su usuario tiene el stock de todos los
-// productos/EPP, los sube, les suma existencias y los despacha a los CD
-// (incluida ella misma). Cada despacho descuenta de este stock.
-export const SEDE_BODEGA_CENTRAL = 'cartagena';
-
-export function isBodegaCentral(sede) {
-  return sede === SEDE_BODEGA_CENTRAL;
-}
-
 export function normalizeEmail(email = '') {
   return email.trim().toLowerCase();
 }
@@ -41,7 +57,7 @@ export function getAllowedSedesByEmail(email) {
 }
 
 export function getSedeLabel(sede) {
-  return SEDES.find(item => item.value === sede)?.label || sede || 'Sin sede';
+  return UBICACIONES.find(item => item.value === sede)?.label || sede || 'Sin sede';
 }
 
 export function buildUserDisplayName(nombre, sede) {
