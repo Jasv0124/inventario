@@ -1,5 +1,6 @@
 import React from 'react';
-import { ChevronRight, Package } from 'lucide-react';
+import { ChevronRight, Package, Truck } from 'lucide-react';
+import { getSedeLabel } from '../utils/sedes';
 import { Badge } from './ui';
 
 export const formatFecha = (fecha) => {
@@ -39,6 +40,7 @@ export function DeliveryRow({ item, sedeLabel, onClick }) {
         </div>
         <p className="mt-0.5 truncate text-sm text-slate-500">{item.entregadoA || 'Sin destinatario'}</p>
         <div className="mt-2 flex flex-wrap gap-1.5">
+          {item.cdDestino && <Badge tone="info"><Truck size={12} /> CD {getSedeLabel(item.cdDestino)}</Badge>}
           {sedeLabel && <Badge tone="neutral">{sedeLabel}</Badge>}
           {item.talla && <Badge tone="brand">Talla {item.talla}</Badge>}
           {item.cantidadEntregada != null && <Badge tone="success" className="tabular">{item.cantidadEntregada} unid.</Badge>}

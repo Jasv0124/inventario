@@ -19,20 +19,13 @@ const EMAIL_SEDES_MAP = {
   'lauracant@gmail.com': ['galapa', 'arenosa'],
 };
 
-// Sedes cuyos operadores pueden subir productos/EPP desde su propia cuenta
-// (además de entregar), sin tener que entrar como administrador.
-//   'todas'  → pueden subir a cualquier sede (CD)
-//   'propia' → solo pueden subir a su propia sede
-const PERMISOS_CARGA_DE_PRODUCTOS = {
-  cartagena: 'todas',
-};
+// Sede que funciona como bodega central: su usuario tiene el stock de todos los
+// productos/EPP, los sube, les suma existencias y los despacha a los CD
+// (incluida ella misma). Cada despacho descuenta de este stock.
+export const SEDE_BODEGA_CENTRAL = 'cartagena';
 
-export function canUploadProducts(sede) {
-  return Boolean(PERMISOS_CARGA_DE_PRODUCTOS[sede]);
-}
-
-export function canUploadToAllSedes(sede) {
-  return PERMISOS_CARGA_DE_PRODUCTOS[sede] === 'todas';
+export function isBodegaCentral(sede) {
+  return sede === SEDE_BODEGA_CENTRAL;
 }
 
 export function normalizeEmail(email = '') {

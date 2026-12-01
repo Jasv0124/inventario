@@ -6,7 +6,7 @@ import { DEFAULT_SEDE, SEDES, getSedeLabel } from '../utils/sedes';
 import {
   Package, X, Calendar, User, UserCheck, Hash,
   ClipboardList, Eye, ChevronDown, MapPin, Ruler,
-  Camera, LoaderCircle, History, Boxes
+  Camera, LoaderCircle, History, Boxes, Truck
 } from 'lucide-react';
 import { AdminLayout, Alert, Card, EmptyState, Modal, SearchInput, StatCard } from '../components/ui';
 import { DeliveryListSkeleton, DeliveryRow, DetailList, formatFecha } from '../components/historial';
@@ -47,7 +47,8 @@ function Historial() {
   const filteredData = historial.filter(item => {
     const matchesSearch =
       item.productoNombre?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.entregadoA?.toLowerCase().includes(searchTerm.toLowerCase());
+      item.entregadoA?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (item.cdDestino && getSedeLabel(item.cdDestino).toLowerCase().includes(searchTerm.toLowerCase()));
     const matchesSede =
       filtroSede === 'todas' || (item.sede || DEFAULT_SEDE) === filtroSede;
     return matchesSearch && matchesSede;
@@ -216,9 +217,10 @@ function Historial() {
           <DetailList
             rows={[
               { icon: Package, label: 'Producto', value: selectedItem.productoNombre },
-              { icon: MapPin, label: 'Sede', value: getSedeLabel(selectedItem.sede || DEFAULT_SEDE) },
-              { icon: User, label: 'Entregado a', value: selectedItem.entregadoA },
-              { icon: Hash, label: 'Cédula', value: selectedItem.cedula },
+              { icon: MapPin, label: selectedItem.cdDestino ? 'Sale de' : 'Sede', value: getSedeLabel(selectedItem.sede || DEFAULT_SEDE) },
+              ...(selectedItem.cdDestino ? [{ icon: Truck, label: 'CD destino', value: getSedeLabel(selectedItem.cdDestino) }] : []),
+              { icon: User, label: selectedItem.cdDestino ? 'Recibe' : 'Entregado a', value: selectedItem.entregadoA },
+              ...(selectedItem.cdDestino ? [] : [{ icon: Hash, label: 'Cédula', value: selectedItem.cedula }]),
               { icon: Ruler, label: 'Talla', value: [selectedItem.genero, selectedItem.talla].filter(Boolean).join(' ') },
               { icon: Boxes, label: 'Cantidad', value: selectedItem.cantidadEntregada },
               { icon: UserCheck, label: 'Entregado por', value: selectedItem.entregadoPor },

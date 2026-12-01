@@ -123,7 +123,7 @@ function NuevoProductoForm({ sedeFija, sedeInicial = DEFAULT_SEDE, onCreated, on
             Se agregará al inventario de <span className="font-semibold text-slate-900">{getSedeLabel(sedeFija)}</span>
           </p>
         ) : (
-          <Field label="Sede (CD) de destino" htmlFor="sede-producto" error={formErrors.sede}>
+          <Field label="Sede (CD)" htmlFor="sede-producto" error={formErrors.sede}>
             <select
               id="sede-producto"
               value={sede}

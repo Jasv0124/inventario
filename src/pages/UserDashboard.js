@@ -8,11 +8,12 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   Package, Clock, LogOut, ChevronRight, Camera, AlertTriangle,
   CheckCircle2, Loader2, User, Hash, Ruler, MapPin, PackageCheck, IdCard,
-  PackagePlus, CalendarClock
+  PackagePlus, CalendarClock, Truck, Warehouse, Plus
 } from 'lucide-react';
 import { Alert, Avatar, Badge, Card, CardHeader, EmptyState, Field, IconInput, Logo, Modal, SearchInput, SegmentedControl, TabBar, Toast, stockTone } from '../components/ui';
 import NuevoProductoForm from '../components/NuevoProductoForm';
-import { DEFAULT_SEDE, SEDES, canUploadProducts, canUploadToAllSedes, getAllowedSedesByEmail, getCleanDisplayName, getFallbackSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
+import AjustarExistenciasModal from '../components/AjustarExistenciasModal';
+import { DEFAULT_SEDE, SEDES, isBodegaCentral, getAllowedSedesByEmail, getCleanDisplayName, getFallbackSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
 
 const Historial = lazy(() => import('./historialuser'));
 
@@ -38,7 +39,14 @@ function UserDashboard() {
   const [userSede, setUserSede] = useState('');
   const [allowedSedes, setAllowedSedes] = useState([]);
   const [successMsg, setSuccessMsg] = useState('');
+  // Bodega central: puede despachar a un CD o entregar a una persona
+  const [tipoDestino, setTipoDestino] = useState('cd'); // 'cd' | 'persona'
+  const [cdDestino, setCdDestino] = useState('');
+  const [productoAReabastecer, setProductoAReabastecer] = useState(null);
   const navigate = useNavigate();
+
+  const esCentral = isBodegaCentral(userSede);
+  const modoDespacho = esCentral && tipoDestino === 'cd';
 
   // ─── LÓGICA ORIGINAL (MANTENIDA) ────────────────────────────────────────────
 
@@ -117,7 +125,7 @@ function UserDashboard() {
   const productoSeleccionadoId = productoSeleccionado?.id;
   useEffect(() => {
     const cedulaVal = cedula.trim();
-    if (!modalEntregarOpen || !productoSeleccionadoId || !/^\d{8,}$/.test(cedulaVal)) {
+    if (!modalEntregarOpen || modoDespacho || !productoSeleccionadoId || !/^\d{8,}$/.test(cedulaVal)) {
       setUltimaEntrega({ status: 'idle' });
       return undefined;
     }
@@ -148,19 +156,24 @@ function UserDashboard() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cedula, modalEntregarOpen, productoSeleccionadoId]);
+  }, [cedula, modalEntregarOpen, modoDespacho, productoSeleccionadoId]);
 
   const validateForm = () => {
     const errors = {};
     const cantidad = Number(cantidadEntregar);
-    if (!entregadoA.trim()) errors.entregadoA = 'Requerido';
-    if (!cedula.match(/^\d{8,}$/)) errors.cedula = 'Cédula inválida';
+    if (modoDespacho) {
+      // Despacho a un CD: solo se exige el CD; quién recibe y la foto son opcionales
+      if (!cdDestino) errors.cdDestino = 'Selecciona el CD';
+    } else {
+      if (!entregadoA.trim()) errors.entregadoA = 'Requerido';
+      if (!cedula.match(/^\d{8,}$/)) errors.cedula = 'Cédula inválida';
+      if (!evidenciaFoto) errors.evidenciaFoto = 'Sube foto de evidencia';
+    }
     if (!Number.isInteger(cantidad) || cantidad < 1) {
       errors.cantidadEntregar = 'Ingresa una cantidad válida';
     } else if (cantidad > stockDisponible) {
       errors.cantidadEntregar = `Solo hay ${stockDisponible} disponibles`;
     }
-    if (!evidenciaFoto) errors.evidenciaFoto = 'Sube foto de evidencia';
     if (isSizeFilteredProduct(productoSeleccionado)) {
       if (!genero) errors.genero = 'Selecciona género';
       if (!talla) errors.talla = 'Selecciona talla';
@@ -177,9 +190,12 @@ function UserDashboard() {
       setIsSubmitting(true);
       const cantidad = Number(cantidadEntregar);
 
-      const fotoRef = ref(storage, `historial/${uuidv4()}-${evidenciaFoto.name}`);
-      const snapFoto = await uploadBytes(fotoRef, evidenciaFoto);
-      const fotoURL = await getDownloadURL(snapFoto.ref);
+      let fotoURL = null;
+      if (evidenciaFoto) {
+        const fotoRef = ref(storage, `historial/${uuidv4()}-${evidenciaFoto.name}`);
+        const snapFoto = await uploadBytes(fotoRef, evidenciaFoto);
+        fotoURL = await getDownloadURL(snapFoto.ref);
+      }
 
       const updateData = { cantidad: productoSeleccionado.cantidad - cantidad };
       if (isSizeFilteredProduct(productoSeleccionado)) {
@@ -193,8 +209,8 @@ function UserDashboard() {
         productoId: productoSeleccionado.id,
         productoNombre: productoSeleccionado.nombre,
         cantidadEntregada: cantidad,
-        entregadoA,
-        cedula: cedula.trim(),
+        entregadoA: modoDespacho ? (entregadoA.trim() || `CD ${getSedeLabel(cdDestino)}`) : entregadoA,
+        cedula: modoDespacho ? null : cedula.trim(),
         talla,
         genero: isSizeFilteredProduct(productoSeleccionado) ? genero : null,
         entregadoPor: auth.currentUser?.email || 'operador',
@@ -202,9 +218,13 @@ function UserDashboard() {
         evidenciaFoto: fotoURL,
         evidenciaDanio: null,
         sede: userSede,
+        // Despacho desde la bodega central: a qué CD se envió
+        ...(modoDespacho ? { tipo: 'despacho_cd', cdDestino } : {}),
       });
 
-      setSuccessMsg('Entrega registrada con éxito');
+      setSuccessMsg(modoDespacho
+        ? `Despacho a ${getSedeLabel(cdDestino)} registrado`
+        : 'Entrega registrada con éxito');
       setModalEntregarOpen(false);
       // Reset form
       setEntregadoA('');
@@ -258,14 +278,13 @@ function UserDashboard() {
   const nombreUsuario = getCleanDisplayName(currentUser?.displayName || '') || (currentUser?.email || '').split('@')[0];
   const totalUnidades = productos.reduce((sum, p) => sum + (p.cantidad || 0), 0);
   const agotados = productos.filter(p => p.cantidad <= 0).length;
-  const puedeSubir = canUploadProducts(userSede);
-  const subeATodas = canUploadToAllSedes(userSede);
-  const vistaActual = vista === 'subir' && !puedeSubir ? 'productos' : vista;
+  const vistaActual = vista === 'subir' && !esCentral ? 'productos' : vista;
   const vistas = [
-    { value: 'productos', label: 'Entregar', icon: Package },
-    ...(puedeSubir ? [{ value: 'subir', label: 'Subir', icon: PackagePlus }] : []),
+    { value: 'productos', label: esCentral ? 'Despachar' : 'Entregar', icon: esCentral ? Truck : Package },
+    ...(esCentral ? [{ value: 'subir', label: 'Subir', icon: PackagePlus }] : []),
     { value: 'historial', label: 'Historial', icon: Clock },
   ];
+  const abrirReabastecer = esCentral ? setProductoAReabastecer : undefined;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-28 md:pb-12">
@@ -276,9 +295,15 @@ function UserDashboard() {
           <Logo />
           <div className="ml-auto flex items-center gap-2">
             {userSede && (
-              <span className="hidden items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 sm:inline-flex">
-                <MapPin size={13} /> {getSedeLabel(userSede)}
-              </span>
+              esCentral ? (
+                <span className="hidden items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand-700 ring-1 ring-inset ring-brand-600/15 sm:inline-flex">
+                  <Warehouse size={13} /> Bodega central
+                </span>
+              ) : (
+                <span className="hidden items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 sm:inline-flex">
+                  <MapPin size={13} /> {getSedeLabel(userSede)}
+                </span>
+              )
             )}
             <button onClick={handleLogout} className="btn-ghost px-3" title="Cerrar sesión">
               <LogOut size={16} />
@@ -295,6 +320,9 @@ function UserDashboard() {
           <div className="min-w-0">
             <p className="text-sm text-slate-500">Hola,</p>
             <h1 className="truncate text-xl font-bold capitalize tracking-tight text-slate-900">{nombreUsuario || 'Operador'}</h1>
+            {esCentral && (
+              <p className="text-xs text-slate-500">Bodega central · despachas a todos los CD</p>
+            )}
           </div>
         </div>
 
@@ -336,19 +364,16 @@ function UserDashboard() {
               <CardHeader
                 icon={PackagePlus}
                 tone="brand"
-                title="Subir producto o EPP"
-                subtitle={subeATodas ? 'Elige el CD al que llega el inventario' : `Ingreso de inventario · ${getSedeLabel(userSede)}`}
+                title="Subir producto o EPP nuevo"
+                subtitle="Se agrega al stock de la bodega central"
               />
-              {subeATodas && (
-                <p className="flex items-start gap-2 px-5 pt-4 text-sm text-slate-500">
-                  <MapPin size={15} className="mt-0.5 shrink-0 text-slate-400" />
-                  Lo que subas a otro CD queda en el inventario de ese CD; en tu lista de entregas solo ves los productos de {getSedeLabel(userSede)}.
-                </p>
-              )}
+              <p className="flex items-start gap-2 px-5 pt-4 text-sm text-slate-500">
+                <Plus size={15} className="mt-0.5 shrink-0 text-slate-400" />
+                ¿El producto ya existe? No lo crees de nuevo: en "Despachar" toca el botón + del producto para sumarle unidades.
+              </p>
               <NuevoProductoForm
-                sedeFija={subeATodas ? undefined : userSede}
-                sedeInicial={userSede}
-                onCreated={(producto) => setSuccessMsg(`"${producto.nombre}" se agregó a ${getSedeLabel(producto.sede)}`)}
+                sedeFija={userSede}
+                onCreated={(producto) => setSuccessMsg(`"${producto.nombre}" se agregó a tu stock`)}
                 onError={setError}
               />
             </Card>
@@ -391,9 +416,9 @@ function UserDashboard() {
               ) : filteredProductos.length === 0 ? (
                 <EmptyState
                   icon={Package}
-                  title={searchTerm ? 'Sin resultados' : `No hay productos en ${getSedeLabel(userSede)}`}
-                  description={searchTerm ? 'Prueba con otro nombre.' : puedeSubir ? 'Sube tu primer producto desde la pestaña "Subir".' : 'Cuando el administrador agregue inventario aparecerá aquí.'}
-                  action={!searchTerm && puedeSubir ? (
+                  title={searchTerm ? 'Sin resultados' : esCentral ? 'Tu stock está vacío' : `No hay productos en ${getSedeLabel(userSede)}`}
+                  description={searchTerm ? 'Prueba con otro nombre.' : esCentral ? 'Sube tu primer producto o EPP desde la pestaña "Subir".' : 'Cuando el administrador agregue inventario aparecerá aquí.'}
+                  action={!searchTerm && esCentral ? (
                     <button type="button" onClick={() => setVista('subir')} className="btn-primary">
                       <PackagePlus size={16} /> Subir producto
                     </button>
@@ -406,6 +431,7 @@ function UserDashboard() {
                       key={p.id}
                       producto={p}
                       onOpen={openEntregaModal}
+                      onRestock={abrirReabastecer}
                     />
                   ))}
                 </div>
@@ -430,9 +456,9 @@ function UserDashboard() {
         <Modal
           onClose={() => setModalEntregarOpen(false)}
           closeDisabled={isSubmitting}
-          icon={PackageCheck}
+          icon={modoDespacho ? Truck : PackageCheck}
           tone="brand"
-          title="Entregar producto"
+          title={modoDespacho ? 'Despachar a un CD' : 'Entregar producto'}
           subtitle={productoSeleccionado.nombre}
           footer={(
             <>
@@ -441,7 +467,7 @@ function UserDashboard() {
               </button>
               <button type="submit" form="form-entrega" disabled={isSubmitting} className="btn-primary flex-[2] sm:flex-none">
                 {isSubmitting ? <Loader2 className="animate-spin" size={18} /> : <CheckCircle2 size={18} />}
-                Confirmar entrega
+                {modoDespacho ? 'Confirmar despacho' : 'Confirmar entrega'}
               </button>
             </>
           )}
@@ -457,33 +483,73 @@ function UserDashboard() {
               </Badge>
             </div>
 
-            <Field label="Cédula" error={formErrors.cedula}>
-              <IconInput
-                icon={IdCard}
-                placeholder="Número de identificación"
-                type="number"
-                inputMode="numeric"
-                value={cedula}
-                onChange={e => setCedula(e.target.value)}
-                error={formErrors.cedula}
+            {esCentral && (
+              <SegmentedControl
+                value={tipoDestino}
+                onChange={(value) => { setTipoDestino(value); setFormErrors({}); }}
+                options={[
+                  { value: 'cd', label: 'A un CD', icon: Truck },
+                  { value: 'persona', label: 'A una persona', icon: User },
+                ]}
               />
-            </Field>
+            )}
 
-            <UltimaEntregaInfo
-              estado={ultimaEntrega}
-              nombreActual={entregadoA}
-              onUsarNombre={setEntregadoA}
-            />
+            {modoDespacho ? (
+              <>
+                <Field label="CD de destino" htmlFor="cd-destino" error={formErrors.cdDestino}>
+                  <select
+                    id="cd-destino"
+                    value={cdDestino}
+                    onChange={e => setCdDestino(e.target.value)}
+                    className={`select-field ${formErrors.cdDestino ? 'input-error' : ''}`}
+                  >
+                    <option value="">Selecciona el CD</option>
+                    {SEDES.map(sede => (
+                      <option key={sede.value} value={sede.value}>{sede.label}</option>
+                    ))}
+                  </select>
+                </Field>
 
-            <Field label="Entregado a" error={formErrors.entregadoA}>
-              <IconInput
-                icon={User}
-                placeholder="Nombre completo"
-                value={entregadoA}
-                onChange={e => setEntregadoA(e.target.value)}
-                error={formErrors.entregadoA}
-              />
-            </Field>
+                <Field label="Recibe en el CD (opcional)">
+                  <IconInput
+                    icon={User}
+                    placeholder="Nombre de quien recibe"
+                    value={entregadoA}
+                    onChange={e => setEntregadoA(e.target.value)}
+                  />
+                </Field>
+              </>
+            ) : (
+              <>
+                <Field label="Cédula" error={formErrors.cedula}>
+                  <IconInput
+                    icon={IdCard}
+                    placeholder="Número de identificación"
+                    type="number"
+                    inputMode="numeric"
+                    value={cedula}
+                    onChange={e => setCedula(e.target.value)}
+                    error={formErrors.cedula}
+                  />
+                </Field>
+
+                <UltimaEntregaInfo
+                  estado={ultimaEntrega}
+                  nombreActual={entregadoA}
+                  onUsarNombre={setEntregadoA}
+                />
+
+                <Field label="Entregado a" error={formErrors.entregadoA}>
+                  <IconInput
+                    icon={User}
+                    placeholder="Nombre completo"
+                    value={entregadoA}
+                    onChange={e => setEntregadoA(e.target.value)}
+                    error={formErrors.entregadoA}
+                  />
+                </Field>
+              </>
+            )}
 
             {isSizeFilteredProduct(productoSeleccionado) ? (
               <div className="grid grid-cols-2 gap-3">
@@ -512,7 +578,7 @@ function UserDashboard() {
             ) : null}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="Cantidad a entregar" error={formErrors.cantidadEntregar}>
+              <Field label={modoDespacho ? 'Cantidad a despachar' : 'Cantidad a entregar'} error={formErrors.cantidadEntregar}>
                 <IconInput
                   icon={Hash}
                   placeholder="Ej. 1"
@@ -536,12 +602,12 @@ function UserDashboard() {
 
             {/* Evidencia */}
             <div>
-              <p className="field-label">Evidencia</p>
+              <p className="field-label">{modoDespacho ? 'Foto del despacho (opcional)' : 'Evidencia'}</p>
               <EvidenceInput
                 file={evidenciaFoto}
                 onChange={setEvidenciaFoto}
                 icon={Camera}
-                label="Foto de entrega"
+                label={modoDespacho ? 'Foto del despacho' : 'Foto de entrega'}
                 readyLabel="Foto lista"
                 error={formErrors.evidenciaFoto}
               />
@@ -551,6 +617,18 @@ function UserDashboard() {
             </div>
           </form>
         </Modal>
+      )}
+
+      {productoAReabastecer && (
+        <AjustarExistenciasModal
+          producto={productoAReabastecer}
+          soloSumar
+          onClose={() => setProductoAReabastecer(null)}
+          onSaved={(producto, unidades) => {
+            setProductoAReabastecer(null);
+            setSuccessMsg(`Se sumaron ${unidades} unidades a "${producto.nombre}"`);
+          }}
+        />
       )}
 
       <Toast message={successMsg} onClose={() => setSuccessMsg('')} />
@@ -689,12 +767,13 @@ function EvidenceInput({ file, onChange, icon: Icon, label, readyLabel, error, v
   );
 }
 
-const ProductRow = React.memo(function ProductRow({ producto, onOpen }) {
+const ProductRow = React.memo(function ProductRow({ producto, onOpen, onRestock }) {
   return (
+    <div className="group flex items-center transition hover:bg-slate-50/80">
     <button
       type="button"
       onClick={() => onOpen(producto)}
-      className="group flex w-full items-center gap-4 p-4 text-left transition hover:bg-slate-50/80 active:bg-slate-100"
+      className="flex min-w-0 flex-1 items-center gap-4 py-4 pl-4 pr-2 text-left active:bg-slate-100"
     >
       <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
         {producto.imagen ? (
@@ -718,10 +797,30 @@ const ProductRow = React.memo(function ProductRow({ producto, onOpen }) {
           {producto.requiresSizeSelection && <Badge tone="brand">Con tallas</Badge>}
         </div>
       </div>
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-400 transition group-hover:bg-brand-600 group-hover:text-white">
-        <ChevronRight size={18} />
-      </div>
     </button>
+    <div className="flex shrink-0 items-center gap-2 pr-4">
+      {onRestock && (
+        <button
+          type="button"
+          onClick={() => onRestock(producto)}
+          className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-600/15 transition hover:bg-emerald-600 hover:text-white"
+          title="Sumar existencias"
+          aria-label={`Sumar existencias a ${producto.nombre}`}
+        >
+          <Plus size={18} />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => onOpen(producto)}
+        tabIndex={-1}
+        aria-hidden="true"
+        className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-400 transition group-hover:bg-brand-600 group-hover:text-white"
+      >
+        <ChevronRight size={18} />
+      </button>
+    </div>
+    </div>
   );
 });
 
