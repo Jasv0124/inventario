@@ -24,7 +24,7 @@ export function isBodegaCentral(sede) {
 // sobre la sede guardada en la cuenta; sirve para mover una cuenta existente
 // (por ejemplo, a la bodega central) sin tener que crearla de nuevo.
 const EMAIL_SEDE_FORZADA = {
-  // 'correo@ejemplo.com': SEDE_BODEGA_CENTRAL,
+  'aux.administrativa@distribucionesrg.com': SEDE_BODEGA_CENTRAL, // Sharon
 };
 
 export function getForcedSedeByEmail(email) {
