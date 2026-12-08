@@ -3,8 +3,13 @@ export const SEDES = [
   { value: 'galapa', label: 'Galapa' },
   { value: 'arenosa', label: 'Arenosa' },
   { value: 'itagui', label: 'Itagui' },
+  { value: 'girardota', label: 'Girardota' },
   { value: 'cartagena', label: 'Cartagena' },
-  { value: 'ka', label: 'K.A' },
+  { value: 'santa_marta', label: 'Santa Marta' },
+  // 'ka' era el único K.A (cuenta ka_galapa@rg.com). Conserva su clave para no
+  // perder su inventario ni su historial; ahora se muestra como K.A BAQ.
+  { value: 'ka', label: 'K.A BAQ' },
+  { value: 'ka_ctg', label: 'K.A CTG' },
 ];
 
 // Bodega central: ubicación propia (no es un CD). Su usuario tiene el stock de
@@ -38,6 +43,9 @@ const EMAIL_SEDE_MAP = {
   'itagui@rg.com': 'itagui',
   'cartagena@rg.com': 'cartagena',
   'ka_galapa@rg.com': 'ka',
+  'girardota@rg.com': 'girardota',
+  'santamarta@rg.com': 'santa_marta',
+  'ka_cartagena@rg.com': 'ka_ctg',
 };
 
 const EMAIL_SEDES_MAP = {
