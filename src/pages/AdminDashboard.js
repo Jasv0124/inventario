@@ -4,6 +4,7 @@ import { db, auth } from '../firebase';
 import { useNavigate } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
 import { DEFAULT_SEDE, UBICACIONES, getSedeLabel } from '../utils/sedes';
+import { descargarExcel, filasHistorial, filasInventario } from '../utils/exportarExcel';
 import {
   Plus, Trash2, Download, UserPlus, Boxes, AlertTriangle,
   Package, Users, ChevronRight, Loader2, Clock, CheckCircle2
@@ -95,51 +96,15 @@ function AdminDashboard() {
   const exportToExcel = async (type) => {
     setIsExporting(true);
     try {
-      const XLSX = await import('xlsx');
-      let data = [];
       const snap = await getDocs(collection(db, type));
       const rawItems = type === 'productos'
         ? mergeProductosForExport(productos, snap.docs.map(d => ({ id: d.id, ...d.data() })))
         : snap.docs.map(d => d.data());
       const items = filterItemsBySede(rawItems, sedeExportacion);
-      
-      if (type === 'productos') {
-        items.forEach(p => {
-          if (!p.tallas || Object.keys(p.tallas).length === 0) {
-            data.push({
-              Producto: p.nombre || 'Sin nombre',
-              Sede: getSedeLabel(p.sede),
-              Genero: 'N/A',
-              Talla: 'N/A',
-              Cantidad: p.cantidad || 0
-            });
-            return;
-          }
+      const data = type === 'productos' ? filasInventario(items) : filasHistorial(items);
 
-          Object.keys(p.tallas || {}).forEach(g => {
-            Object.keys(p.tallas[g] || {}).forEach(t => {
-              data.push({ 
-                Producto: p.nombre, 
-                Sede: getSedeLabel(p.sede),
-                Género: g, 
-                Talla: t, 
-                Cantidad: p.tallas[g][t].cantidad 
-              });
-            });
-          });
-        });
-      } else {
-        data = items.map(h => ({ 
-          ...h, 
-          fecha: h.fecha?.toDate ? h.fecha.toDate().toLocaleString() : 'N/A' 
-        }));
-      }
-
-      const ws = XLSX.utils.json_to_sheet(data);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, type);
       const sedeSuffix = sedeExportacion === 'todas' ? 'todas_sedes' : sedeExportacion;
-      XLSX.writeFile(wb, `${type}_${sedeSuffix}_${new Date().toLocaleDateString()}.xlsx`);
+      await descargarExcel(data, type, `${type}_${sedeSuffix}_${new Date().toLocaleDateString()}.xlsx`);
     } catch (e) {
       console.error(e);
       setError('Error al exportar');

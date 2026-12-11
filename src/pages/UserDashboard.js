@@ -8,12 +8,13 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   Package, Clock, LogOut, ChevronRight, Camera, AlertTriangle,
   CheckCircle2, Loader2, User, Hash, Ruler, MapPin, PackageCheck, IdCard,
-  PackagePlus, CalendarClock, Truck, Warehouse, Plus
+  PackagePlus, CalendarClock, Truck, Warehouse, Plus, Download
 } from 'lucide-react';
 import { Alert, Avatar, Badge, Card, CardHeader, EmptyState, Field, IconInput, Logo, Modal, SearchInput, SegmentedControl, TabBar, Toast, stockTone } from '../components/ui';
 import NuevoProductoForm from '../components/NuevoProductoForm';
 import AjustarExistenciasModal from '../components/AjustarExistenciasModal';
 import { cloneTallas } from '../utils/productos';
+import { descargarExcel, filasHistorial, filasInventario } from '../utils/exportarExcel';
 import { DEFAULT_SEDE, SEDES, UBICACIONES, isBodegaCentral, getAllowedSedesByEmail, getCleanDisplayName, getFallbackSedeByEmail, getForcedSedeByEmail, getSedeFromDisplayName, getSedeLabel, normalizeEmail } from '../utils/sedes';
 
 const Historial = lazy(() => import('./historialuser'));
@@ -44,6 +45,7 @@ function UserDashboard() {
   const [tipoDestino, setTipoDestino] = useState('cd'); // 'cd' | 'persona'
   const [cdDestino, setCdDestino] = useState('');
   const [productoAReabastecer, setProductoAReabastecer] = useState(null);
+  const [showDescargar, setShowDescargar] = useState(false);
   const navigate = useNavigate();
 
   const esCentral = isBodegaCentral(userSede);
@@ -324,6 +326,12 @@ function UserDashboard() {
                 </span>
               )
             )}
+            {userSede && (
+              <button onClick={() => setShowDescargar(true)} className="btn-ghost px-3" title="Descargar inventario o historial">
+                <Download size={16} />
+                <span className="hidden sm:inline">Descargar</span>
+              </button>
+            )}
             <button onClick={handleLogout} className="btn-ghost px-3" title="Cerrar sesión">
               <LogOut size={16} />
               <span className="hidden sm:inline">Salir</span>
@@ -480,6 +488,15 @@ function UserDashboard() {
           onClick: () => setVista(value),
         }))}
       />
+
+      {showDescargar && userSede && (
+        <DescargarReportesModal
+          sede={userSede}
+          productos={productos}
+          productosCargando={isLoading}
+          onClose={() => setShowDescargar(false)}
+        />
+      )}
 
       {/* ── MODAL DE ENTREGA ── */}
       {modalEntregarOpen && productoSeleccionado && (
@@ -862,6 +879,84 @@ const ProductRow = React.memo(function ProductRow({ producto, onOpen, onRestock 
     </div>
   );
 });
+
+// ─── DESCARGA DE REPORTES ─────────────────────────────────────────────────────
+
+// Mismos reportes en Excel que el admin, pero solo de la sede del operador.
+function DescargarReportesModal({ sede, productos, productosCargando, onClose }) {
+  const [descargando, setDescargando] = useState('');
+  const [errorDescarga, setErrorDescarga] = useState('');
+
+  const descargar = async (tipo) => {
+    setDescargando(tipo);
+    setErrorDescarga('');
+    try {
+      let filas;
+      if (tipo === 'productos') {
+        filas = filasInventario(productos);
+      } else {
+        const snap = await getDocs(query(collection(db, 'historial'), where('sede', '==', sede)));
+        filas = filasHistorial(snap.docs.map(d => d.data()));
+      }
+
+      if (filas.length === 0) {
+        setErrorDescarga(tipo === 'productos'
+          ? `No hay productos en ${getSedeLabel(sede)} para descargar.`
+          : `${getSedeLabel(sede)} todavía no tiene entregas registradas.`);
+        return;
+      }
+
+      await descargarExcel(filas, tipo, `${tipo}_${sede}_${new Date().toLocaleDateString()}.xlsx`);
+      onClose();
+    } catch (e) {
+      console.error(e);
+      setErrorDescarga('No se pudo descargar el reporte. Intenta de nuevo.');
+    } finally {
+      setDescargando('');
+    }
+  };
+
+  const reportes = [
+    { tipo: 'productos', icon: Package, titulo: 'Inventario actual', texto: 'Productos, tallas y cantidades en stock', deshabilitado: productosCargando },
+    { tipo: 'historial', icon: Clock, titulo: 'Historial de entregas', texto: 'Todas las entregas y despachos registrados' },
+  ];
+
+  return (
+    <Modal
+      onClose={onClose}
+      closeDisabled={Boolean(descargando)}
+      icon={Download}
+      tone="brand"
+      title="Descargar reporte"
+      subtitle={`Excel de ${getSedeLabel(sede)}`}
+      size="sm"
+    >
+      {errorDescarga && (
+        <Alert tone="danger" onClose={() => setErrorDescarga('')} className="mb-4">{errorDescarga}</Alert>
+      )}
+      <div className="space-y-2">
+        {reportes.map(({ tipo, icon: Icon, titulo, texto, deshabilitado }) => (
+          <button
+            key={tipo}
+            type="button"
+            onClick={() => descargar(tipo)}
+            disabled={Boolean(descargando) || deshabilitado}
+            className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 p-3 text-left transition hover:border-brand-300 hover:bg-brand-50/50 disabled:opacity-60"
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+              {descargando === tipo ? <Loader2 className="animate-spin" size={18} /> : <Icon size={18} />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-slate-900">{titulo}</p>
+              <p className="text-xs text-slate-500">{texto}</p>
+            </div>
+            <ChevronRight size={18} className="text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-brand-500" />
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
 
 // ─── DESPACHO DESDE LA BODEGA CENTRAL ─────────────────────────────────────────
 
